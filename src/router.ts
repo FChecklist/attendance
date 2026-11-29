@@ -12,6 +12,7 @@ import type { Env } from "./db";
 import { HttpError } from "./errors";
 import { COUNTRY_TZ } from "./error-messages";
 import { FROM_SNAPSHOT_PATH, fromSnapshotRoute } from "./intake";
+import { countsFile, publicCacheHeaders, publicKeyInfo, servicePresent } from "./outbound";
 import { testMode } from "./mode";
 import { myRosters, ROSTER_MAX_BODY, uploadRoster, type RosterInput } from "./roster";
 import { buildTemplateXlsx, TEMPLATE_CSV } from "./template";
@@ -71,6 +72,7 @@ const listBySlug = async (r: Req): Promise<ListRow> => {
   if (!l) throw new HttpError(404, "This link is not valid.", "not_found");
   return l;
 };
+const listOrNull = (env: Env, slug: string): Promise<ListRow | null> => (/^[0-9a-f]{16}$/.test(slug) ? env.DB.prepare("SELECT id, name, tz_offset_min, erased_at FROM att_lists WHERE verify_slug = ?").bind(slug).first<ListRow>() : Promise.resolve(null));
 const liveSlug = async (r: Req): Promise<ListRow> => { const l = await listBySlug(r); if (l.erased_at !== null) throw new HttpError(410, "This list has been closed and its details erased.", "erased"); return l; };
 
 // ------------------------------------------------------------------------------------------------------------------ open routes
@@ -132,10 +134,18 @@ const staffAny = async (r: Req): Promise<StaffCtx> => staffCtx(r.env, r.now, (aw
 const memberOf = async (r: Req, l: ListRow): Promise<Session | null> => { const s = await sessionFrom(r.env, cookies(r.req)[COOKIE_MEMBER] ?? null, r.now); return s && s.kind === "member" && s.listId === l.id ? s : null; };
 const memberOnly = async (r: Req, l: ListRow): Promise<Session> => { const s = await memberOf(r, l); if (!s) throw new HttpError(401, "Please sign in with the code sent to the e-mail ID.", "signed_out"); return s; };
 const csv = (body: string, type: string, filename: string) => new Response(body, { headers: { "content-type": type, "content-disposition": `attachment; filename="${filename.replace(/[^\w.\-]/g, "_")}"`, "content-security-policy": "sandbox; default-src 'none'", ...SEC_HEADERS } });
-// The public answer is the same for everyone except that a voter on the list, signed in for this link, also gets the title and place. A cache must tell the askers apart (Vary); every answer is no-store (above).
-const BY_COOKIE = { vary: "Cookie" };
-route("GET", "/api/v/:slug/attendance", async (r) => { const l = await liveSlug(r); const x = await publicSessions(r.env, l, (await memberOf(r, l))?.email ?? null); return json(x.body, 200, BY_COOKIE); });
-route("GET", "/api/v/:slug/attendance/:aid", async (r) => { const l = await liveSlug(r); const x = await publicSession(r.env, l, r.params.aid!, (await memberOf(r, l))?.email ?? null); return json(x.body, 200, BY_COOKIE); });
+// The public answer is the same for everyone except that a voter on the list, signed in for this link, also gets the title and place (A12, src/outbound.ts `publicCacheHeaders`): an answer with that text is
+// never cached, a request that carries any cookie is answered "private, no-store", and only a request with no cookie at all may be cached for 30 seconds. Every other answer is no-store (above).
+route("GET", "/api/v/:slug/attendance", async (r) => { const l = await liveSlug(r); const x = await publicSessions(r.env, l, (await memberOf(r, l))?.email ?? null); return json(x.body, 200, publicCacheHeaders(r.req, x.personal)); });
+route("GET", "/api/v/:slug/attendance/:aid", async (r) => { const l = await liveSlug(r); const x = await publicSession(r.env, l, r.params.aid!, (await memberOf(r, l))?.email ?? null); return json(x.body, 200, publicCacheHeaders(r.req, x.personal)); });
+// A12: the signed counts file (public, the same numbers as the view above, no title and no place) and the public key to pin for it.
+route("GET", "/api/v/:slug/attendance/:aid/counts.json", async (r) => { const l = await liveSlug(r); return json(await countsFile(r.env, l, r.params.slug!, r.params.aid!, r.now), 200, publicCacheHeaders(r.req, false)); });
+route("GET", "/api/public-key", async (r) => json(await publicKeyInfo(r.env), 200, { "cache-control": "public, max-age=300" }));
+// A12: "is this person present" for a trusted product. POST only; a service key (SERVICE_KEY); 404 when the key is not set. See src/outbound.ts.
+route("POST", "/api/service/present", async (r) => json(await servicePresent(r.env, {
+  ip: r.ip, now: r.now, authorization: r.req.headers.get("authorization"), body: () => r.body(2_000),
+  listBySlug: (slug) => listOrNull(r.env, slug),
+})));
 // `listSource` (A9): "upload" or "snapshot", so the voter page can say that an uploaded list is not verified by a Voter List. Only a signed-in member of this list gets it.
 route("GET", "/api/v/:slug/attend/me", async (r) => {
   const l = await liveSlug(r); const m = await memberOnly(r, l); const rows = await myRows(r.env, l, m.email);

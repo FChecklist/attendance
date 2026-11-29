@@ -2,7 +2,7 @@
 
 Townhall Records: attendance product (separate repo).
 
-## AT-2: quorum service (not released; this package is version 0.16.0)
+## AT-2: quorum service (not released; this package is version 0.17.0)
 
 A small, pure TypeScript library that works out whether a meeting or election has **quorum**. It reads an eligibility snapshot (version 1 or 2), the list of people who are present, and the quorum values you give it, and returns the answer **together with its working**, as a canonical record with a hash that can be written in a log.
 
@@ -95,7 +95,7 @@ Line A is the older attendance quorum code. This library differs from it, on pur
 - No notice checking, no majority or ballot counting, no reading of rule packs.
 - No release: the release date in `version.json` is blank.
 
-## AT-3: proxy-aware check-in (added in version 0.6.0, not released; this package is version 0.16.0)
+## AT-3: proxy-aware check-in (added in version 0.6.0, not released; this package is version 0.17.0)
 
 A second pure library in the same package. A holder checks in **once** for themself and for each valid proxy, and each person is counted with their own weight. It does not know any law and keeps no limit of its own: **who may be checked in for whom comes from the voter list's proxy register** (snapshot version 2, `proxiesFor`, for the one named meeting event). A proxy that has expired or been revoked is simply absent from the file, so it is never offered. Same warnings as above: research tool, not legal advice; you verify the snapshot signature (`verifiedByCaller`).
 
@@ -148,7 +148,7 @@ const q = computeQuorum({ snapshot: ctx.snapshot, present: p.present, params, ex
 - It does not revoke anything. Revoking a superseded proxy in the voter list is for you to do; it only tells you.
 - It does not check the snapshot signature (see above), and does not work out when a proxy expires: that is already done in the file.
 - It does not carry a limit on proxies per holder: the register's limit shows as the proxies in the file.
-- No release: version 0.16.0 has a blank release date in `version.json`.
+- No release: version 0.17.0 has a blank release date in `version.json`.
 
 ### Develop
 
@@ -178,7 +178,7 @@ bun run test
 
 **Who sees what.** Organizer: names and e-mail IDs in full, every action. Co-organizer: view, mark and the sheet, with names and e-mail IDs partly hidden and no name search. Someone who is not on the list's team gets "not found"; a list that was erased is "gone" (410) on the public pages and for every signed-in person who still has a session (someone with no session is told to sign in first, and so is the list's own Organizer, because the erase removes their sign-in). The public pages (`/api/v/<link>/attendance`) show the time, how, state and counts to anyone, and the title and place only to a voter who signed in for that link and may attend; every answer is `no-store` and says `Vary: Cookie`. A voter's own page lists only that voter's rows. The signed audit lines name people only by private codes, never an address, a name or a flat. The attendance sheet (CSV) writes any cell that could start a spreadsheet formula with a leading apostrophe.
 
-Not in this slice (the pages came in A9 and the Hindi texts in A10, below): a cached public count, the erase route and the audit export route. `TEST-MAP.md` says what became of every source test.
+Not in this slice (the pages came in A9 and the Hindi texts in A10, below): the erase route and the audit export route. `TEST-MAP.md` says what became of every source test.
 
 ## Upload lists (A8, not deployed)
 
@@ -200,7 +200,7 @@ Two pages in `public/`: **`/attendance/`** for the Organizer and co-organizers a
 - **Every value from outside goes in as text** (never as HTML); every write sends the header `x-att: 1`; the policy lets scripts come from this site and from the free Cloudflare Turnstile box (the page loads that box only when a site key is set). The exact policy and what was tried are in `CHANGELOG.md` (0.14.0) and `SECURITY.md`.
 - **No terms yet.** The source's pages linked to a Terms page that this repo does not have. The links are gone until the owner writes terms or chooses where to link. There is no tick box and no "I agree" or "accept" button.
 - **Run it on a machine (test mode only, nothing is sent):** `bun run gen:vars` (fresh random local secrets into the ignored `.dev.vars`), then `bun run dev` and open `http://localhost:8787/attendance/`; the code that would be e-mailed shows on the page. To try a Voter List file, add `SNAPSHOT_PUBLIC_KEY=<the list's public key>` to `.dev.vars`. `bun run build:pages` copies `public/` to `dist/` and stops if any file holds secret-looking text. Deploying is manual and not done.
-- **Not here yet:** cached public counts (A12), a screen for inviting co-organizers, the erase screen. Tested on a fake page and with the real router; not yet in a real browser, with real Turnstile or on Cloudflare.
+- **Not here yet:** a screen for inviting co-organizers, the erase screen. Tested on a fake page and with the real router; not yet in a real browser, with real Turnstile or on Cloudflare.
 
 ## Hindi (A10, not deployed)
 
@@ -213,8 +213,12 @@ Both pages have a language box (English, हिन्दी). The choice is each
 ## Notes and versions (A11, not deployed)
 
 - `ASSUMPTIONS.md`: the decisions D1 to D10 of the plan and what this repo does about each, with what is not done. `docs/SNAPSHOT-USE.md`: how a Voter List file is verified and imported. `docs/OPEN-FINDINGS.md`: every open audit finding, everything the audits could not verify and every item not built yet, in one list.
-- **Versions.** This repo has its own numbering (the plan's 0.4.0 is below 0.15.0 and is not used): this package is version 0.16.0. Each entry of `public/version.json` names the commit it was built on, and `MIGRATION-MAP.md` section 7 maps the old Voter List commit hashes named in the carried history to commits of this repo. `test/version.test.ts` checks all of it and needs the whole git history (CI fetches it; a shallow clone fails the test, it does not skip).
+- **Versions.** This repo has its own numbering (the plan's 0.4.0 is below 0.15.0 and is not used): this package is version 0.17.0. Each entry of `public/version.json` names the commit it was built on, and `MIGRATION-MAP.md` section 7 maps the old Voter List commit hashes named in the carried history to commits of this repo. `test/version.test.ts` checks all of it and needs the whole git history (CI fetches it; a shallow clone fails the test, it does not skip).
 
 All test addresses are `@example.com` or `@sample.example`. All test parameter values are **test inputs, not law**; the worked examples (Australia-, Singapore-, Ireland-shaped) only show the *shape* of each case.
 
 Licence: see `LICENSE`.
+
+## Outbound contract (A12, version 0.17.0)
+
+Other products read attendance from here: the public counts view (cached 30 seconds only for a request with no cookie, otherwise `private, no-store`), a **signed counts file** at `GET /api/v/<link>/attendance/<session>/counts.json` (schema `docs/schema/counts-file-v1.schema.json`, signed with this product's own key, no key inside), the key at `GET /api/public-key`, and `POST /api/service/present` ("is this person present", yes or no) for Elections, which exists only when `SERVICE_KEY` (at least 32 characters) is set. `docs/OUTBOUND.md` says how a reader verifies the file, what each product reads and what V2 must change. Small counts are not hidden (said there). Not run on real Cloudflare.

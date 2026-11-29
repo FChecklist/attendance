@@ -28,7 +28,8 @@ Limits, said plainly:
 - **A person who is on the file but may not attend can sign in** (A6 lets anyone on the newest snapshot in); they see counts only, mark nothing, and the title and place stay hidden from them.
 - **The exported sheet differs from the stored text by one apostrophe** for a cell that could be read as a formula (for example an e-mail ID that starts with `+` or `-`).
 - **Counts of an open session move** when a newer snapshot arrives (people it leaves out and who have no mark stop counting); a closed session's counts do not.
-- The public pages are `no-store`; any public caching rule is slice A12.
+- Every answer is `no-store` except the public counts and the signed counts file: a request with no cookie at all may be cached for 30 seconds (that answer has no title or place), a request with any cookie is `private, no-store`, and `GET /api/public-key` is cached 5 minutes (A12, `src/outbound.ts`).
+- `POST /api/service/present` needs `SERVICE_KEY` (32 characters or more; unset or shorter = 404). The key is compared in constant time after hashing; wrong tries are counted before they are judged (10 an hour from one place), 600 calls an hour from one place; the answer is yes or no and is the same for a person who is not on the list; every answered call is one audit line with a private code, never an address. The key never appears in an answer or a log. `docs/OUTBOUND.md` has the rest, including what is not done.
 
 ## Upload lists (A8)
 

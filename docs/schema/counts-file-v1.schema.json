@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "attendance-counts-file-v1",
+  "title": "Attendance signed counts file, format attendance-counts/1",
+  "description": "GET /api/v/<link>/attendance/<session>/counts.json. The signature covers the text 'attendance/counts-file/v1' + newline + the canonical JSON of body (keys sorted, no spaces, whole numbers only; src/vendor/canonical.ts). The file holds no key: the reader checks it with a key it pinned. No name, address, flat, title or place is ever in it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["body", "signature"],
+  "properties": {
+    "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "listSlug", "sessionId", "issuedAt", "startsAt", "startsAtMs", "mode", "status", "closedAt", "counts"],
+      "properties": {
+        "format": { "const": "attendance-counts/1" },
+        "listSlug": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+        "sessionId": { "type": "string", "pattern": "^att_[0-9a-f]{18}$" },
+        "issuedAt": { "type": "integer", "minimum": 0 },
+        "startsAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$" },
+        "startsAtMs": { "type": "integer", "minimum": 0 },
+        "mode": { "enum": ["in_person", "online", "offline"] },
+        "status": { "enum": ["open", "closed"] },
+        "closedAt": { "type": ["integer", "null"], "minimum": 0 },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eligible", "present"],
+          "properties": { "eligible": { "type": "integer", "minimum": 0 }, "present": { "type": "integer", "minimum": 0 } }
+        }
+      }
+    },
+    "signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["alg", "sig"],
+      "properties": { "alg": { "const": "Ed25519" }, "sig": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" } }
+    }
+  }
+}

@@ -45,11 +45,11 @@ export async function rateLimit(env: Env, key: string, limit: number, windowMs: 
   if (!r.meta?.changes) throw new HttpError(429, message ?? "Too many tries. Please wait a little and try again.", "rate_limited");
 }
 /** Counts a try BEFORE it is judged (one atomic statement); false when the allowance is used up. A right code gives it back with `refund`, so only wrong tries stay counted. */
-async function claim(env: Env, key: string, limit: number, windowMs: number, now: number): Promise<boolean> {
+export async function claim(env: Env, key: string, limit: number, windowMs: number, now: number): Promise<boolean> {
   const r = await env.DB.prepare("INSERT INTO rate_hits (k, ts) SELECT ?, ? WHERE (SELECT COUNT(*) FROM rate_hits WHERE k = ? AND ts > ?) < ?").bind(key, now, key, now - windowMs, limit).run();
   return !!r.meta?.changes;
 }
-const refund = (env: Env, key: string, now: number) => env.DB.prepare("DELETE FROM rate_hits WHERE rowid = (SELECT rowid FROM rate_hits WHERE k = ? AND ts = ? LIMIT 1)").bind(key, now);
+export const refund = (env: Env, key: string, now: number) => env.DB.prepare("DELETE FROM rate_hits WHERE rowid = (SELECT rowid FROM rate_hits WHERE k = ? AND ts = ? LIMIT 1)").bind(key, now);
 /** A keyed hash of the caller's IP: rate-limit rows hold no IP and no address. */
 export const ipKey = async (env: Env, ip: string): Promise<string> => (await hmacHex(env.PEPPER, "ip|" + ip)).slice(0, 16);
 
