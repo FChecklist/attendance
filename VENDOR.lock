@@ -1,0 +1,34 @@
+{
+  "source": {
+    "repo": "voter-list",
+    "branch": "split-source",
+    "commit": "de7723a75828752c568565732c396efe3d25e911"
+  },
+  "files": {
+    "src/vendor/canonical.ts": {
+      "sha256": "ac884034232c360f442dbcc2f7e5fac8a5e1b1d11aded30f2062c6f498e89ac9",
+      "sourceSha256": "ac884034232c360f442dbcc2f7e5fac8a5e1b1d11aded30f2062c6f498e89ac9",
+      "changed": "none"
+    },
+    "src/vendor/crypto.ts": {
+      "sha256": "c198211668f780dc0f3ce0b760c091f93efcf801052d1217d134ebc0768d6337",
+      "sourceSha256": "e908d70d4c50d6df9c89488c135c24b8dc56415b4cfc36fe84b4af58f0062f27",
+      "changed": "key-derivation label voter-list/key/ -> attendance/key/"
+    },
+    "src/vendor/log.ts": {
+      "sha256": "87a4ed636f8a6799af9d0ad0e1bceab9b0715586b0e8a91c39ae9b3fdfde6c75",
+      "sourceSha256": "3e0d84a99163a9047387e27657beac4ce69f89436bcf698956a8a439b1fc0457",
+      "changed": "domain strings voter-list/{genesis,entry,sig}/v1 -> attendance/... (a new audit chain); scanPublic options built without an undefined allow, for exactOptionalPropertyTypes"
+    },
+    "src/vendor/masking.ts": {
+      "sha256": "13ff5db59422a90f8f0d6dac9ff576ecbd9ba5eff6fdb2f490cd4ff5377d6cd9",
+      "sourceSha256": "13ff5db59422a90f8f0d6dac9ff576ecbd9ba5eff6fdb2f490cd4ff5377d6cd9",
+      "changed": "none"
+    },
+    "src/vendor/zip.ts": {
+      "sha256": "398b1e6fc18a907583a846b9b322567e47fdf42527775744abe37aed43d900d5",
+      "sourceSha256": "398b1e6fc18a907583a846b9b322567e47fdf42527775744abe37aed43d900d5",
+      "changed": "none"
+    }
+  }
+}
