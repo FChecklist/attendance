@@ -40,7 +40,7 @@ export const here = (...names: string[]) => names.map((n) => ({ emailId: em(n), 
 export const remote = (...names: string[]) => names.map((n) => ({ emailId: em(n), mode: "remote" as const }));
 
 export function run(people: P[], present: QuorumInput["present"], over: Record<string, unknown> = {}, snapOpts: Parameters<typeof snap>[1] = {}): QuorumOutcome {
-  return computeQuorum({ snapshot: { data: snap(people, snapOpts), verifiedByCaller: true }, present, params: params(over) });
+  return computeQuorum({ snapshot: { data: snap(people, snapOpts), verifiedByCaller: true }, present, params: params(over), expectedProxyEvent: snapOpts.proxyEvent ?? "ev-1" });
 }
 export function ok(o: QuorumOutcome) {
   if (!o.ok) throw new Error("expected a result, got " + JSON.stringify(o));

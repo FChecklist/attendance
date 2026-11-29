@@ -28,6 +28,11 @@ export interface QuorumParams {
   remote: "count" | "ignore";
   /** "none", or the least number of counted persons even when the share is met. */
   floorPersons: "none" | { persons: number };
+  /**
+   * Do people represented by a proxy count as persons for the least number of persons? Required when floorPersons is set and proxies are
+   * counted; otherwise null (not used). People who are here themselves always count, and two people of one unit are two persons.
+   */
+  floorProxied: "count" | "ignore" | null;
   /** What to hand back when quorum is not met. Returned as data, never carried out. */
   onFailure: FailureAction;
   source: ParamSource;
@@ -39,7 +44,7 @@ export interface QuorumInput {
   snapshot: { data: unknown; /** you must set this to true only after YOU verified the signature, see README */ verifiedByCaller: boolean };
   present: readonly PresentPerson[];
   params: Partial<Record<keyof QuorumParams, unknown>>;
-  /** Optional: if given, a version 2 snapshot must name this meeting or election. */
+  /** Required whenever proxies are counted from a version 2 snapshot: the meeting or election the proxies were made for. Missing is a question; a mismatch is refused. */
   expectedProxyEvent?: string;
 }
 
@@ -60,6 +65,12 @@ export interface QuorumResult {
   minimumPresent: number;
   total: number;
   met: boolean;
+  /** null when met; otherwise why not: the share, the least number of persons, or both */
+  reason: null | "share" | "floor" | "share_and_floor";
+  /** people present whose attendance counts, for the least number of persons (see floorProxied) */
+  personsCounted: number;
+  /** the least number of persons asked for, or null */
+  floorPersons: number | null;
   basis: Basis;
   /** null when quorum is met; otherwise the caller's own onFailure value, returned as data */
   failureAction: FailureAction | null;

@@ -21,7 +21,7 @@ describe("worked examples (parameters are test inputs, not law)", () => {
     const f = ok(run(members, here("m3", "m4"), first));
     expect(f.result).toMatchObject({ met: false, failureAction: "same_day_next_week", needed: 50000, minimumPresent: 50001 });
     // the repeat meeting: the caller passes the repeat meeting's own values (test input: any two members)
-    const repeat = { attempt: "repeat", basis: "weight", percent: { num: 0, den: 1 }, strict: false, floorPersons: { persons: 2 }, onFailure: "dissolve_if_requisitioned", proxies: "count" };
+    const repeat = { attempt: "repeat", basis: "weight", percent: { num: 0, den: 1 }, strict: false, floorPersons: { persons: 2 }, floorProxied: "ignore", onFailure: "dissolve_if_requisitioned", proxies: "count" };
     const r2 = ok(run(members, here("m3", "m4"), repeat));
     expect(r2.result).toMatchObject({ met: true, failureAction: null });
     expect((r2.record.record as any).params.attempt).toBe("repeat");

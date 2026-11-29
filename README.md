@@ -26,11 +26,12 @@ import { computeQuorum } from "./src/index";
 const out = computeQuorum({
   snapshot: { data: snapshotJson, verifiedByCaller: true }, // see "What you must verify"
   present: [{ emailId: "ana@example.com", mode: "in_person" }],
+  expectedProxyEvent: "ev-2026-agm", // required when proxies are counted from a version 2 file
   params: { attempt: "first", basis: "weight", percent: { num: 1, den: 4 }, strict: false, cap: "none",
             proxies: "count", remote: "count", floorPersons: "none", onFailure: "adjourn",
             source: { kind: "organizer" } },
 });
-// out.ok === true: out.result { present, needed, minimumPresent, total, met, basis, failureAction, asOf }
+// out.ok === true: out.result { present, needed, minimumPresent, total, met, reason, personsCounted, floorPersons, basis, failureAction, asOf }
 //                  out.record { record, canonical, hash }   (the hash is what you write in a log)
 //                  out.report [ who was not counted, and why ]
 // out.ok === false: kind "question" (something is missing) or "refused" (something is wrong)
@@ -49,11 +50,38 @@ Then pass `verifiedByCaller: true`. Without it the call is refused. The record s
 
 ### Choices worth knowing
 
-- The **record holds no e-mail IDs** (counts, the working, and a hash of the present list). The names of people who were not counted are in `report`, for the Organizer's screen only.
+- The **record holds no e-mail IDs** (counts, the working, and a hash of the present list). The names of people who were not counted are in `report`, for the Organizer's screen only. **Treat `presentListHash` as personal data:** it is an unsalted sha256 of the present list, so for a small list anyone can confirm a guess by hashing likely addresses. Free text you put in `source.label` or `source.text` is copied into the record unchecked, so keep personal data out of it.
 - Only people who may **vote** are in the total. Version 1 files carry no proxies, so "proxies count" with a version 1 file is refused.
 - A principal present remotely when remote does not count: their proxy still stands.
 - On the weight basis a unit counts once even if several people of the unit are present.
 - The cap on one holder is a share of the total, rounded down. (The older line A "cap" lowered the number needed; this one limits a holder. They are different rules.)
+
+### Proxy holders
+
+A **holder** is a person who is on the snapshot, may attend, is present (in person, or remotely when remote counts) and holds proxies. A holder **need not have a vote of their own**: a present person with no vote can hold proxies, and those proxies count when proxies are counted (they add to the total of present, and the cap still applies to what one holder counts). A holder who cannot be counted (they may not attend, or joined remotely when remote does not count) has their proxies reported as `proxy_holder_not_counted`, with the reason. A principal must be on the snapshot, able to vote, and not present in their own right.
+
+### The meeting the proxies belong to
+
+A version 2 file's proxies belong to one meeting (`proxyEvent`). Whenever proxies are counted from a version 2 file you must pass `expectedProxyEvent`: if it is missing you get a **question**; if it differs from the file's, the call is **refused**.
+
+### The least number of persons
+
+`personsCounted` is the number of people **here** (in person, or remotely when remote counts) who may vote, each once. **Two people of one unit are two persons**, even though the unit's weight counts once. A person with no vote is not counted as a person. Whether people **represented by a proxy** also count as persons is your rule, so it is a required value, `floorProxied` (`"count"` or `"ignore"`), whenever `floorPersons` is set and proxies are counted (a question if missing). It is not used, and not asked for, otherwise.
+
+### Reading the result
+
+`met` is true only when the share is met **and** the least number of persons is met. When it is not met, `reason` is `"share"`, `"floor"` or `"share_and_floor"`. `present >= needed` with `met: false` is possible: for a strict exact share `minimumPresent` is `needed + 1`, and for a floor `personsCounted` is below `floorPersons`. Very large valid values do not throw: the informational product in the record (`exactShareTimesDen`) is a string, and a snapshot whose total is too large to report exactly is refused with a plain message. Unknown keys in `params` are refused (a misspelt name would otherwise be silently dropped).
+
+### Differences from line A
+
+Line A is the older attendance quorum code. This library differs from it, on purpose:
+
+- **Strict:** line A folds strictness into `required` (+1). Here `needed` is the plain rounded-up figure and `minimumPresent` carries the +1.
+- **Cap:** line A lowers the number required. Here the cap limits what one holder (own plus proxies) may count.
+- **Adjourned meeting:** line A uses `noQuorum` or `minFlats`. Here a share of 0 plus `floorPersons` does the same job.
+- **Unset quorum:** line A throws. Here it is a question.
+- **Percent 0:** line A treats 0 as unset. Here 0 is a value you can give.
+- **Basis:** line A counts "flats". Here the basis is `weight` or `persons`, and a unit counts once only on the weight basis.
 
 ### What is not done
 

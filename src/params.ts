@@ -10,6 +10,8 @@ function fraction(x: unknown): Fraction | null {
   return { num: x.num, den: x.den };
 }
 
+const KNOWN = ["attempt", "basis", "percent", "strict", "cap", "proxies", "remote", "floorPersons", "floorProxied", "onFailure", "source"];
+
 export function readParams(p: Record<string, unknown>): { ok: true; params: QuorumParams } | { ok: false; questions: Question[]; problems: Problem[] } {
   const questions: Question[] = [];
   const problems: Problem[] = [];
@@ -49,6 +51,13 @@ export function readParams(p: Record<string, unknown>): { ok: true; params: Quor
   else if (p.floorPersons === "none") floorPersons = "none";
   else if (isObj(p.floorPersons) && posInt(p.floorPersons.persons) && p.floorPersons.persons >= 1) floorPersons = { persons: p.floorPersons.persons };
   else wrong("floorPersons", "The least number of people must be \"none\" or a whole number of 1 or more.");
+  // Do people represented by a proxy count as persons for the floor? Needed only when there is a floor and proxies are counted.
+  let floorProxied: QuorumParams["floorProxied"] = null;
+  if (!missing(p.floorProxied) || (floorPersons !== undefined && floorPersons !== "none" && proxies === "count")) {
+    const fp = oneOf("floorProxied", ["count", "ignore"] as const, "For the least number of people present: do people represented by a proxy count as present people (count), or only people who are here themselves (ignore)? Please take this from your rules.", "Please say \"count\" or \"ignore\" for floorProxied.");
+    if (fp) floorProxied = fp;
+  }
+  for (const k of Object.keys(p)) if (!KNOWN.includes(k)) wrong(k, `We do not know the value "${k}", so we have not used these values. Please check the spelling.`);
   const onFailure = oneOf("onFailure", FAILURE_ACTIONS, "If quorum is not met, what do your rules say happens next? (adjourn, same_day_next_week, proceed, or dissolve_if_requisitioned)", "Please choose one of: adjourn, same_day_next_week, proceed, dissolve_if_requisitioned.");
 
   let source: QuorumParams["source"] | undefined;
@@ -61,5 +70,5 @@ export function readParams(p: Record<string, unknown>): { ok: true; params: Quor
   } else wrong("source", "The source must say the values were entered by the Organizer, or name the rule pack with its text.");
 
   if (questions.length || problems.length) return { ok: false, questions, problems };
-  return { ok: true, params: { attempt: attempt!, basis: basis!, percent: percent!, strict: strict!, cap: cap!, proxies: proxies!, remote: remote!, floorPersons: floorPersons!, onFailure: onFailure!, source: source! } };
+  return { ok: true, params: { attempt: attempt!, basis: basis!, percent: percent!, strict: strict!, cap: cap!, proxies: proxies!, remote: remote!, floorPersons: floorPersons!, floorProxied, onFailure: onFailure!, source: source! } };
 }

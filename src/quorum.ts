@@ -53,7 +53,13 @@ export function computeQuorum(input: QuorumInput): QuorumOutcome {
   if (params.proxies === "count" && snap.version === 1) {
     return refused([{ field: "proxies", message: "You said proxies count, but this voter list is version 1 and carries no proxies. Please ask for the version 2 file made for this meeting, or tell us proxies are not counted." }]);
   }
-  if (input.expectedProxyEvent !== undefined && snap.proxyEvent !== input.expectedProxyEvent) {
+  if (params.proxies === "count" && snap.version === 2 && (input.expectedProxyEvent === undefined || input.expectedProxyEvent === null)) {
+    return { ok: false, kind: "question", questions: [{ field: "expectedProxyEvent", ask: "Which meeting or election are the proxies for? Proxies are only counted from a voter list made for that meeting, so please give its proxy event ID." }] };
+  }
+  if (input.expectedProxyEvent !== undefined && input.expectedProxyEvent !== null && (typeof input.expectedProxyEvent !== "string" || input.expectedProxyEvent === "")) {
+    return refused([{ field: "expectedProxyEvent", message: "The meeting or election ID for the proxies must be a non-empty piece of text." }]);
+  }
+  if (typeof input.expectedProxyEvent === "string" && snap.version === 2 && snap.proxyEvent !== input.expectedProxyEvent) {
     return refused([{ field: "snapshot.proxyEvent", message: "This voter list was made for a different meeting or election than the one you named, so we have not used it." }]);
   }
 
@@ -70,30 +76,39 @@ export function computeQuorum(input: QuorumInput): QuorumOutcome {
   if (params.basis === "weight") for (const w of unitWeight.values()) total += BigInt(w); else total = BigInt(personsTotal);
   if (total === 0n) return refused([{ field: "snapshot.people", message: params.basis === "weight" ? "Nobody on this voter list carries any weight, so there is nothing to work a quorum from." : "Nobody on this voter list may vote, so there is nothing to work a quorum from." }]);
 
+  if (total >= BigInt(Number.MAX_SAFE_INTEGER)) return refused([{ field: "snapshot.people", message: "The total on this voter list is too large for us to report exactly, so we have not worked a quorum from it. Please check the weights on the list." }]);
+
   // ---- who counts in their own right ----
   const direct = new Set<string>();
+  const holdersOnly = new Set<string>(); // present, may attend, no vote of their own: they count only for the proxies they hold
   for (const e of [...modes.keys()].sort()) {
     const p = byEmail.get(e);
     const mode = modes.get(e)!;
     if (!p) { note("not_on_snapshot", e, `We did not count ${e}: they are not on the voter list you gave us.`); continue; }
     if (!p.canAttend) { note("may_not_attend", e, `We did not count ${e}: the voter list says they may not attend.`); continue; }
-    if (!p.canVote) { note("no_vote", e, `We did not count ${e}: they may attend but have no vote.`); continue; }
-    if (mode === "remote" && params.remote === "ignore") { note("remote_not_counted", e, `We did not count ${e}: they joined remotely, and your rules do not count remote attendance.`); continue; }
+    const remoteOff = mode === "remote" && params.remote === "ignore";
+    if (!p.canVote) {
+      note("no_vote", e, `We did not count ${e}: they may attend but have no vote.`);
+      if (!remoteOff) holdersOnly.add(e); // they may still hold proxies
+      continue;
+    }
+    if (remoteOff) { note("remote_not_counted", e, `We did not count ${e}: they joined remotely, and your rules do not count remote attendance.`); continue; }
     direct.add(e);
   }
   for (const e of listedTwice) note("listed_twice", e, `${e} was listed more than once, so we counted them once.`);
 
   // ---- weights counted, with the holder they are counted for ----
-  const mine = new Map<string, { own: number; proxies: number }>();
+  const mine = new Map<string, { own: bigint; proxies: bigint }>();
   const unitOwner = new Map<string, string>();
-  const countedPeople = new Set<string>(); // persons whose own or proxied weight was added
   for (const e of direct) {
     const p = byEmail.get(e)!;
-    if (params.basis === "persons") { mine.set(e, { own: 1, proxies: 0 }); countedPeople.add(e); continue; }
-    if (unitOwner.has(p.unit)) { mine.set(e, { own: 0, proxies: 0 }); note("same_unit_counted_once", e, `${e} shares a unit with someone already counted, so the unit's weight was counted once.`); continue; }
+    if (params.basis === "persons") { mine.set(e, { own: 1n, proxies: 0n }); continue; }
+    if (unitOwner.has(p.unit)) { mine.set(e, { own: 0n, proxies: 0n }); note("same_unit_counted_once", e, `${e} shares a unit with someone already counted, so the unit's weight was counted once.`); continue; }
     unitOwner.set(p.unit, e);
-    mine.set(e, { own: p.weightMilli, proxies: 0 }); countedPeople.add(e);
+    mine.set(e, { own: BigInt(p.weightMilli), proxies: 0n });
   }
+
+  for (const e of [...holdersOnly].sort()) mine.set(e, { own: 0n, proxies: 0n });
 
   // ---- proxies ----
   const claimed = new Set<string>();
@@ -112,15 +127,17 @@ export function computeQuorum(input: QuorumInput): QuorumOutcome {
       if (params.basis === "weight") {
         if (unitOwner.has(pp.unit)) { note("principal_unit_already_counted", pe, `We did not count the proxy ${holder} holds for ${pe}: their unit was already counted.`); continue; }
         unitOwner.set(pp.unit, holder);
-        m.proxies += pp.weightMilli;
-      } else m.proxies += 1;
-      claimed.add(pe); countedPeople.add(pe);
+        m.proxies += BigInt(pp.weightMilli);
+      } else m.proxies += 1n;
+      claimed.add(pe);
     }
   }
-  // holders on the list who were present but not counted, and who hold proxies
-  for (const e of modes.keys()) {
+  // present holders whose proxies were not counted, with the reason
+  if (params.proxies === "count") for (const e of [...modes.keys()].sort()) {
     const p = byEmail.get(e);
-    if (p && !direct.has(e) && p.proxiesFor.length > 0 && params.proxies === "count") note("proxy_holder_not_counted", e, `${e} holds ${p.proxiesFor.length} proxy(ies), but they are not counted as present, so their proxies were not counted either.`);
+    if (!p || p.proxiesFor.length === 0 || mine.has(e)) continue;
+    const why = !p.canAttend ? "the voter list says they may not attend" : "they joined remotely, and your rules do not count remote attendance";
+    note("proxy_holder_not_counted", e, `${e} holds ${p.proxiesFor.length} proxy(ies), but we did not count them as present, because ${why}. So their proxies were not counted either.`);
   }
 
   // ---- cap on one holder's share ----
@@ -132,11 +149,11 @@ export function computeQuorum(input: QuorumInput): QuorumOutcome {
   let present = 0n;
   const holders: { own: number; proxies: number; counted: number }[] = [];
   for (const [holder, m] of [...mine].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    const sum = BigInt(m.own + m.proxies);
+    const sum = m.own + m.proxies;
     const counted = capAmount !== null && sum > capAmount ? capAmount : sum;
     if (counted < sum) note("capped", holder, `${holder} (with their proxies) was limited to the most one holder may count under your rules.`);
     present += counted;
-    if (sum > 0n) holders.push({ own: m.own, proxies: m.proxies, counted: safe(counted) });
+    if (sum > 0n) holders.push({ own: safe(m.own), proxies: safe(m.proxies), counted: safe(counted) });
   }
   holders.sort((a, b) => b.counted - a.counted || b.own - a.own || b.proxies - a.proxies);
 
@@ -146,12 +163,14 @@ export function computeQuorum(input: QuorumInput): QuorumOutcome {
   const minimumPresent = params.strict ? (total * num) / den + 1n : needed;
   const shareMet = meetsShare(present, total, num, den, params.strict);
   const floor = params.floorPersons === "none" ? null : params.floorPersons.persons;
-  const floorMet = floor === null ? true : countedPeople.size >= floor;
+  const personsCounted = direct.size + (params.proxies === "count" && params.floorProxied === "count" ? claimed.size : 0);
+  const floorMet = floor === null ? true : personsCounted >= floor;
   const met = shareMet && floorMet;
+  const reason = met ? null : !shareMet && !floorMet ? ("share_and_floor" as const) : !shareMet ? ("share" as const) : ("floor" as const);
 
   const asOf = snap.asOf;
   const presentN = safe(present), neededN = safe(needed), minN = safe(minimumPresent), totalN = safe(total);
-  const result = { present: presentN, needed: neededN, minimumPresent: minN, total: totalN, met, basis: params.basis, failureAction: met ? null : params.onFailure, asOf };
+  const result = { present: presentN, needed: neededN, minimumPresent: minN, total: totalN, met, reason, personsCounted, floorPersons: floor, basis: params.basis, failureAction: met ? null : params.onFailure, asOf };
 
   const presentList = [...modes].sort(([a], [b]) => (a < b ? -1 : 1)).map(([e, m]) => [e, m]);
   const record = {
@@ -167,10 +186,11 @@ export function computeQuorum(input: QuorumInput): QuorumOutcome {
       unit: params.basis === "weight" ? "weightMilli (1000 is one vote)" : "persons",
       total: totalN,
       share: params.percent,
-      exactShareTimesDen: safe(total * num),
+      exactShareTimesDen: (total * num).toString(), // a string: it can be larger than a safe whole number
       shareDen: params.percent.den,
+      personsRule: "people who are here (in person, or remotely when remote counts) and may vote, each person once (two people of one unit are two persons); people represented by a proxy are added only when floorProxied is count",
       rounding: "needed = ceil(total x share); strict: present must be more than the exact share, so minimumPresent = floor(total x share) + 1",
-      shareMet, floor, floorMet, countedPersons: countedPeople.size,
+      shareMet, floor, floorMet, countedPersons: personsCounted,
       capAmount: capAmount === null ? null : safe(capAmount),
       capRounding: "the most one holder may count is rounded down to a whole unit",
       holders,
