@@ -29,6 +29,36 @@
       "sha256": "398b1e6fc18a907583a846b9b322567e47fdf42527775744abe37aed43d900d5",
       "sourceSha256": "398b1e6fc18a907583a846b9b322567e47fdf42527775744abe37aed43d900d5",
       "changed": "none"
+    },
+    "src/vendor/csv.ts": {
+      "sha256": "9c5a7afd98fde7838b7d8b990fea0231f08fd4419b9f99ed4aa898a54b49c21d",
+      "sourceSha256": "9c5a7afd98fde7838b7d8b990fea0231f08fd4419b9f99ed4aa898a54b49c21d",
+      "changed": "none",
+      "sourcePath": "src/csv.ts"
+    },
+    "src/vendor/text.ts": {
+      "sha256": "be4d6c11b261fb2a2ef527c8cc8038be9fdbbe45d15919137578b6f98ec1abc6",
+      "sourceSha256": "b3b83c9e47a39069acbb0a42aa1e89adb6be1a6aaa77cc887358db533af49ff9",
+      "changed": "Cleaned.problem typed 'string | undefined' (was 'string'), for exactOptionalPropertyTypes; no behaviour change",
+      "sourcePath": "src/text.ts"
+    },
+    "src/vendor/xlsx.ts": {
+      "sha256": "189b4cac22694493512d306dd73c09e263985df7e9242f6051fc715192ba998a",
+      "sourceSha256": "3f456c9e971448a4524c3966692fd1c1aad74462656177c5eb02e453902817d0",
+      "changed": "import of the zip writer './vendor/zip' -> './zip' (the file now lives beside it); nothing else. The template still has the Weight, Dues paid on and Reason columns of the voter-list roll sheet, which the cut importer does not read (they are reported as unknown columns)",
+      "sourcePath": "src/xlsx.ts"
+    },
+    "src/vendor/importer.ts": {
+      "sha256": "4858a4c116bbaac94350e40c6e5578966efb0c0750a7e26fc3a5a4e1416b4843",
+      "sourceSha256": "5165bcdc5f2e93fb0bcf26c9f4c90c5ebc9f87b6de552c927d4ebfa634076851",
+      "changed": "CUT: the reason, weight and dues columns (aliases, Field names, RawRow, normalizeRows, mend labels), the import of reasons.ts, parseWeight and parseDate, and the per-unit weight inheritance; NewRow comes from the sliced model.ts. Everything else as the source",
+      "sourcePath": "src/importer.ts"
+    },
+    "src/vendor/model.ts": {
+      "sha256": "d670cdccec9760dd04520b3ed2e51f8cdb2e776eaad778dfda037be74645209d",
+      "sourceSha256": "3418dc4100bf35f712f0b75d3b29dfbb673555c857dfbfa38e383e260fb3d20c",
+      "changed": "SLICE: only ListRow and NewRow, without weightMilli, duesPaidOn, noVoteReason, noVoteNote. Settings, the five rules, the snapshot types and every other export were cut",
+      "sourcePath": "src/model.ts"
     }
   }
 }

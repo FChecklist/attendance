@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0 A3: sheet reader (not released; release date blank)
+
+- `src/vendor/`: `csv`, `text`, `xlsx`, `importer` and a `model` slice copied from voter-list; differences are listed in `VENDOR.lock` and `src/vendor/VENDORED.md`. The importer no longer reads the Reason, Weight and Dues columns. The `xlsx` template still has those headings, which the importer reports as unknown columns.
+- `src/time.ts` (`localToMs`, `msToLocal`, `noContactDetails`) and `src/errors.ts`.
+- `check:vendor` now lists `src/vendor/` recursively and every file type; `check:emails` also scans files that hold a NUL byte.
+- `test/sheet-reader.test.ts` (28, ported, with the CSV formula safety cases) and `test/time.test.ts` (4). 189 tests in all.
+
 ## 0.7.0 A2: skeleton and vendored files (not released; release date blank)
 
 - Package renamed `attendance` (was `attendance-quorum`); version 0.7.0. Public behaviour of `src/*.ts` unchanged; the existing 144 tests still pass.

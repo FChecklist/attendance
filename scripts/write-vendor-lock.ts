@@ -11,15 +11,23 @@ const CHANGED: Record<string, string> = {
   "src/vendor/log.ts": "domain strings voter-list/{genesis,entry,sig}/v1 -> attendance/... (a new audit chain); scanPublic options built without an undefined allow, for exactOptionalPropertyTypes",
   "src/vendor/masking.ts": "none",
   "src/vendor/zip.ts": "none",
+  "src/vendor/csv.ts": "none",
+  "src/vendor/text.ts": "Cleaned.problem typed 'string | undefined' (was 'string'), for exactOptionalPropertyTypes; no behaviour change",
+  "src/vendor/xlsx.ts": "import of the zip writer './vendor/zip' -> './zip' (the file now lives beside it); nothing else. The template still has the Weight, Dues paid on and Reason columns of the voter-list roll sheet, which the cut importer does not read (they are reported as unknown columns)",
+  "src/vendor/importer.ts": "CUT: the reason, weight and dues columns (aliases, Field names, RawRow, normalizeRows, mend labels), the import of reasons.ts, parseWeight and parseDate, and the per-unit weight inheritance; NewRow comes from the sliced model.ts. Everything else as the source",
+  "src/vendor/model.ts": "SLICE: only ListRow and NewRow, without weightMilli, duesPaidOn, noVoteReason, noVoteNote. Settings, the five rules, the snapshot types and every other export were cut",
 };
+// where the file lives in the source, when that is not the same path (the older vendored files were already under src/vendor there)
+const SOURCE_PATH: Record<string, string> = Object.fromEntries(["csv", "text", "xlsx", "importer", "model"].map((n) => [`src/vendor/${n}.ts`, `src/${n}.ts`]));
 const [srcDir, branch] = process.argv.slice(2);
 if (!srcDir || !branch) { console.error("usage: bun scripts/write-vendor-lock.ts <source-dir> <source-branch>"); process.exit(2); }
 const git = (...a: string[]) => { const r = Bun.spawnSync(["git", ...a], { cwd: srcDir }); if (r.exitCode) throw new Error(r.stderr.toString()); return r.stdout.toString().trim(); };
 const commit = git("rev-parse", "HEAD");
 if (git("status", "--porcelain")) throw new Error("source checkout is not clean");
-const files: Record<string, { sha256: string; sourceSha256: string; changed: string }> = {};
+const files: Record<string, { sha256: string; sourceSha256: string; changed: string; sourcePath?: string }> = {};
 for (const [path, changed] of Object.entries(CHANGED)) {
-  files[path] = { sha256: fileHash(join(ROOT, path)), sourceSha256: fileHash(join(srcDir, path)), changed };
+  const sp = SOURCE_PATH[path];
+  files[path] = { sha256: fileHash(join(ROOT, path)), sourceSha256: fileHash(join(srcDir, sp ?? path)), changed, ...(sp ? { sourcePath: sp } : {}) };
 }
 writeFileSync(join(ROOT, "VENDOR.lock"), JSON.stringify({ source: { repo: "voter-list", branch, commit }, files }, null, 2) + "\n");
 console.log("VENDOR.lock written for", commit);

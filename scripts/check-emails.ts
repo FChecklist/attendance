@@ -24,9 +24,9 @@ let scanned = 0;
 for (const file of repoFiles()) {
   if (file === "bun.lock" || !existsSync(join(ROOT, file))) continue;
   const buf = readFileSync(join(ROOT, file));
-  if (buf.includes(0)) continue; // binary
   scanned++;
-  buf.toString("utf8").split(/\r?\n/).forEach((line, n) => {
+  // a file with a NUL byte is not skipped (an address could hide behind one): decode every byte as latin1, so an ASCII address in it is still found
+  (buf.includes(0) ? buf.toString("latin1") : buf.toString("utf8")).split(/\r?\n/).forEach((line, n) => {
     for (const m of line.matchAll(EMAIL)) if (!allowed(m[0].replace(/\.+$/, ""))) problems.push(`${file}:${n + 1}: ${m[0].replace(/^(.).*@/, "$1***@")}`);
   });
 }
