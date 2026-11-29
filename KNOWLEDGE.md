@@ -1,9 +1,9 @@
 # KNOWLEDGE: attendance (Townhall Records)
 
-Version at the time of writing: 0.8.0 (see version.json; release date blank).
+Version at the time of writing: 0.9.0 (see version.json; release date blank).
 
 ## What it is
-A pure TypeScript library, with no route, storage or screen. Nothing here is deployed.
+A pure TypeScript library (quorum and check-in), with no route or screen, plus the database schema of A4 that nothing calls yet. Nothing here is deployed.
 
 - `computeQuorum`: quorum from an eligibility snapshot (version 1 or 2), the people present and the quorum values the caller gives (and `expectedProxyEvent` when proxies are counted from a version 2 file).
 - `offerCheckIn`, `confirmCheckIn`: two-step check-in, including proxies.
@@ -21,8 +21,11 @@ README.md has the full rules and CHANGELOG.md the history.
 ## Sheet reader (A3)
 `src/vendor/{csv,text,xlsx,importer,model}.ts` read an uploaded sheet the way Voter List does (see `src/vendor/VENDORED.md` and `VENDOR.lock` for every difference). The importer was cut: no Reason, Weight or Dues columns. `src/time.ts` has `localToMs`, `msToLocal`, `noContactDetails`. Nothing calls them yet (A8 does).
 
+## Schema (A4)
+`migrations/0001_core.sql`, `0002_memberships.sql`, `MIGRATION-MAP.md`. Own database: no table, key or cookie is shared with voter-list. Marks, people, snapshots and sessions are append-only; they can be deleted only after `att_lists.erased_at` is set (the Organizer erase, `src/erase.ts`); an erased list takes no new rows. The audit trail is never deleted and holds only private codes, counts and ids (the table refuses an '@'). `src/db.ts`, `src/db-sqlite.ts`, `src/audit.ts` are copies, not vendored (no entry in VENDOR.lock). Nothing fills the tables yet (A5, A8).
+
 ## Open
-- No route, storage or screen (README and CHANGELOG).
+- No route or screen (README and CHANGELOG).
 - The library is a research tool, not legal advice; check the values you pass against your own rules (README).
 
 ## Test

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.0 A4: own database schema (not released; release date blank)
+
+- `migrations/0001_core.sql`: users, sessions, otp_codes, rate_hits, mail_outbox, audit_entries, guard_assert, att_lists, att_snapshots, att_people, att_sessions, att_marks in final form (80-letter title trigger, one self mark per e-mail code, `unit_at_mark` NOT NULL, append-only triggers). `0002_memberships.sql`: organizer and co-organizer, one active Organizer per list. No payment table.
+- `att_people` holds what snapshot version 3 gives (e-mail ID, name, unit, capacity, canAttend) and what an uploaded sheet gives (unit, name, mobile, e-mail ID), with a `source` column; `att_snapshots` keeps the fingerprints, and a session is tied to one snapshot, so a newer snapshot leaves old sessions as they were.
+- Marks, people, snapshots and sessions can be deleted only after the list is erased; an erased list takes no new rows. `src/erase.ts` has the statements of the Organizer erase (marks, sessions, people, snapshots, the list's staff, member sign-ins and mails, and the accounts of staff who work on no other list). The audit trail stays; it holds no e-mail ID (the table refuses an '@') and no name; rate-limit keys may not hold an e-mail either.
+- `MIGRATION-MAP.md`: which voter-list migration and trigger each piece came from, and the files not taken.
+- `src/db.ts`, `src/db-sqlite.ts`, `src/audit.ts` copied from voter-list (not vendored; differences in their headers), `src/person.ts` (person key), `src/erase.ts`. `src/errors.ts` is unchanged (`HttpError`); `error-messages.ts` comes with A7.
+- Tests: `test/schema.test.ts`, `test/audit-chain.test.ts`, `test/erase.test.ts` (55 new, 244 in all). Each key trigger or constraint was removed once to see the matching test fail, then put back.
+
 ## 0.8.0 A3: sheet reader (not released; release date blank)
 
 - `src/vendor/`: `csv`, `text`, `xlsx`, `importer` and a `model` slice copied from voter-list; differences are listed in `VENDOR.lock` and `src/vendor/VENDORED.md`. The importer no longer reads the Reason, Weight and Dues columns. The `xlsx` template still has those headings, which the importer reports as unknown columns.

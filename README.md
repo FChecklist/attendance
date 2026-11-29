@@ -2,7 +2,7 @@
 
 Townhall Records: attendance product (separate repo).
 
-## AT-2: quorum service (not released; this package is version 0.8.0)
+## AT-2: quorum service (not released; this package is version 0.9.0)
 
 A small, pure TypeScript library that works out whether a meeting or election has **quorum**. It reads an eligibility snapshot (version 1 or 2), the list of people who are present, and the quorum values you give it, and returns the answer **together with its working**, as a canonical record with a hash that can be written in a log.
 
@@ -89,7 +89,7 @@ Line A is the older attendance quorum code. This library differs from it, on pur
 
 ### What is not done
 
-- **No route, no storage, no deployment.** This is a library only: it is not served, it keeps nothing, it is not deployed.
+- **No route, no deployment.** The quorum and check-in library keeps nothing and is not served. The database schema of A4 (below) is not used by it yet and is not deployed.
 - No signature or fingerprint check (above), and no check that `weightBasis` agrees with your `basis` (the snapshot's `weightBasis` is still null).
 - Arrears are not used (`canVote` is taken as final).
 - No notice checking, no majority or ballot counting, no reading of rule packs.
@@ -157,6 +157,10 @@ bun install --frozen-lockfile
 bun run typecheck
 bun run test
 ```
+
+## Database schema (A4, not deployed)
+
+`migrations/0001_core.sql` and `0002_memberships.sql` are Attendance's own database (Cloudflare D1 / SQLite): sign-in tables, `att_lists`, `att_snapshots`, `att_people`, `att_sessions`, `att_marks`, the signed `audit_entries` chain and `memberships`. There is no payment table. `MIGRATION-MAP.md` says which voter-list migration each piece came from. `src/db.ts`, `src/db-sqlite.ts` (bun:sqlite stand-in used by the tests) and `src/audit.ts` are copies of the voter-list files. `src/erase.ts` lists the statements of the Organizer erase; no route calls it yet. Nothing reads a snapshot into these tables yet (that is A5).
 
 All test addresses are `@example.com`. All test parameter values are **test inputs, not law**; the worked examples (Australia-, Singapore-, Ireland-shaped) only show the *shape* of each case.
 
