@@ -38,7 +38,7 @@ describe("B1: a present person with no vote of their own may hold proxies", () =
 describe("B2: proxies counted from a v2 snapshot need the meeting's proxy event id", () => {
   const people = [{ n: "a", proxies: ["b"] }, { n: "b" }];
   const go = (extra: Record<string, unknown>, p = params({ proxies: "count" })) =>
-    computeQuorum({ snapshot: { data: snap(people, { proxyEvent: "ev-OTHER" }), verifiedByCaller: true }, present: here("a"), params: p, ...extra });
+    computeQuorum({ snapshot: { data: snap(people, { proxyEvent: "ev-OTHER" }), verifiedByCaller: true }, present: [{ emailId: "a@example.com", mode: "in_person", proxiesConfirmed: ["b@example.com"] }], params: p, ...extra });
   test("missing is a question", () => {
     const o = go({});
     expect(o).toMatchObject({ ok: false, kind: "question" });

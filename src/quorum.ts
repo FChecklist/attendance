@@ -35,11 +35,22 @@ export function computeQuorum(input: QuorumInput): QuorumOutcome {
   // the people who are present
   const modes = new Map<string, "in_person" | "remote">();
   const listedTwice: string[] = [];
+  const confirmedBy = new Map<string, Set<string>>(); // holder -> principals the holder confirmed (only for entries that gave a list)
   if (!Array.isArray(input?.present)) problems.push({ field: "present", message: "We did not get the list of people who are present." });
   else input.present.forEach((p, i) => {
     const e = normaliseEmail(p?.emailId);
     if (!e) { problems.push({ field: `present[${i}].emailId`, message: "One of the people you listed as present has an e-mail ID that does not look like an address." }); return; }
     if (p.mode !== "in_person" && p.mode !== "remote") { problems.push({ field: `present[${i}].mode`, message: "Please say whether each person is here \"in_person\" or \"remote\"." }); return; }
+    if (p.proxiesConfirmed !== undefined) {
+      if (!Array.isArray(p.proxiesConfirmed)) { problems.push({ field: `present[${i}].proxiesConfirmed`, message: "The list of proxies this person confirmed must be a list of e-mail IDs (an empty list if they confirmed none)." }); return; }
+      const set = confirmedBy.get(e) ?? new Set<string>();
+      for (const x of p.proxiesConfirmed as unknown[]) {
+        const pe = normaliseEmail(x);
+        if (!pe) { problems.push({ field: `present[${i}].proxiesConfirmed`, message: "One of the proxies listed as confirmed does not look like an e-mail ID." }); continue; }
+        set.add(pe);
+      }
+      confirmedBy.set(e, set);
+    }
     const prev = modes.get(e);
     if (prev) { listedTwice.push(e); if (p.mode === "in_person") modes.set(e, "in_person"); } else modes.set(e, p.mode);
   });
@@ -64,6 +75,12 @@ export function computeQuorum(input: QuorumInput): QuorumOutcome {
   }
 
   const byEmail = new Map<string, SnapPerson>(snap.people.map((p) => [p.emailId, p]));
+  // a confirmed proxy must be one the voter list shows for that holder: naming any other is refused, never counted
+  const notShown: Problem[] = [];
+  for (const [holder, set] of confirmedBy) for (const pe of [...set].sort()) {
+    if (!(byEmail.get(holder)?.proxiesFor ?? []).includes(pe)) notShown.push({ field: "present.proxiesConfirmed", message: `${holder} is listed as having confirmed a proxy for ${pe}, but the voter list does not show that proxy for ${holder}. We have not counted anything; please correct the list.` });
+  }
+  if (notShown.length) return refused(notShown);
   const report: ReportLine[] = [];
   const tally: Partial<Record<ReasonCode, number>> = {};
   const note = (code: ReasonCode, who: string | null, message: string) => { report.push({ code, who, message }); tally[code] = (tally[code] ?? 0) + 1; };
@@ -112,6 +129,10 @@ export function computeQuorum(input: QuorumInput): QuorumOutcome {
 
   // ---- proxies ----
   const claimed = new Set<string>();
+  if (params.proxies === "count") {
+    const unsaid = [...mine.keys()].sort().filter((h) => byEmail.get(h)!.proxiesFor.length > 0 && !confirmedBy.has(h));
+    if (unsaid.length) return { ok: false, kind: "question", questions: unsaid.map((h) => ({ field: "present.proxiesConfirmed", ask: `${h} holds proxies on the voter list. Which of them did ${h} confirm they are present for? Please give the list in proxiesConfirmed (an empty list if none). We do not assume that every proxy shown was confirmed.` })) };
+  }
   for (const [holder] of mine) {
     const h = byEmail.get(holder)!;
     if (h.proxiesFor.length === 0) continue;
@@ -123,6 +144,7 @@ export function computeQuorum(input: QuorumInput): QuorumOutcome {
       if (!pp) { note("principal_not_on_snapshot", pe, `We did not count the proxy ${holder} holds for ${pe}: ${pe} is not on the voter list.`); continue; }
       if (!pp.canVote) { note("principal_cannot_vote", pe, `We did not count the proxy ${holder} holds for ${pe}: ${pe} may not vote.`); continue; }
       if (direct.has(pe)) { note("principal_present", pe, `We did not count the proxy ${holder} holds for ${pe}: ${pe} is present themselves, and counts in their own right.`); continue; }
+      if (!confirmedBy.get(holder)!.has(pe)) { note("proxy_not_confirmed", pe, `We did not count the proxy ${holder} holds for ${pe}: ${holder} did not confirm it.`); continue; }
       const m = mine.get(holder)!;
       if (params.basis === "weight") {
         if (unitOwner.has(pp.unit)) { note("principal_unit_already_counted", pe, `We did not count the proxy ${holder} holds for ${pe}: their unit was already counted.`); continue; }

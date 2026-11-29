@@ -1,7 +1,7 @@
 {
   "name": "attendance-quorum",
-  "version": "0.5.0",
-  "description": "AT-2 quorum service: a pure TypeScript library that computes quorum from an eligibility snapshot. Research tool, not legal advice.",
+  "version": "0.6.0",
+  "description": "AT-2 quorum service and AT-3 proxy-aware check-in: pure TypeScript libraries that work from an eligibility snapshot. Research tool, not legal advice.",
   "private": true,
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",

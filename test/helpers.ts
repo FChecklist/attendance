@@ -39,8 +39,12 @@ export const params = (over: Record<string, unknown> = {}): Record<string, unkno
 export const here = (...names: string[]) => names.map((n) => ({ emailId: em(n), mode: "in_person" as const }));
 export const remote = (...names: string[]) => names.map((n) => ({ emailId: em(n), mode: "remote" as const }));
 
+/** Old AT-2 style: a present entry with no list is read as "this holder confirmed every proxy the list shows" (the test says so on purpose). */
+export function confirmAll(people: P[], present: QuorumInput["present"]): QuorumInput["present"] {
+  return present.map((p) => p.proxiesConfirmed !== undefined ? p : { ...p, proxiesConfirmed: (people.find((x) => em(x.n) === p.emailId)?.proxies ?? []).map(em) });
+}
 export function run(people: P[], present: QuorumInput["present"], over: Record<string, unknown> = {}, snapOpts: Parameters<typeof snap>[1] = {}): QuorumOutcome {
-  return computeQuorum({ snapshot: { data: snap(people, snapOpts), verifiedByCaller: true }, present, params: params(over), expectedProxyEvent: snapOpts.proxyEvent ?? "ev-1" });
+  return computeQuorum({ snapshot: { data: snap(people, snapOpts), verifiedByCaller: true }, present: confirmAll(people, present), params: params(over), expectedProxyEvent: snapOpts.proxyEvent ?? "ev-1" });
 }
 export function ok(o: QuorumOutcome) {
   if (!o.ok) throw new Error("expected a result, got " + JSON.stringify(o));
