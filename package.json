@@ -1,6 +1,6 @@
 {
   "name": "attendance",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "AT-2 quorum service and AT-3 proxy-aware check-in: pure TypeScript libraries that work from an eligibility snapshot. Research tool, not legal advice.",
   "private": true,
   "type": "module",

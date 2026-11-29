@@ -31,27 +31,27 @@
       "changed": "none"
     },
     "src/vendor/csv.ts": {
-      "sha256": "9c5a7afd98fde7838b7d8b990fea0231f08fd4419b9f99ed4aa898a54b49c21d",
+      "sha256": "9df7f6632b5fab0494e71917328360c78979bc84c93d9058ea24669e4147cfe1",
       "sourceSha256": "9c5a7afd98fde7838b7d8b990fea0231f08fd4419b9f99ed4aa898a54b49c21d",
-      "changed": "none",
+      "changed": "LOCAL PATCH (A8 fix round 1, audit B2): new export MAX_CELL = 200 and parseDelimited keeps at most 200 characters of a cell (the rest is dropped while the cell is read, before any cleaning). Nothing else; see MIGRATION-MAP.md",
       "sourcePath": "src/csv.ts"
     },
     "src/vendor/text.ts": {
-      "sha256": "be4d6c11b261fb2a2ef527c8cc8038be9fdbbe45d15919137578b6f98ec1abc6",
+      "sha256": "09ee86cda2553d200ea054d55e7e7375af0f869305570a6d4d0739c6e7bddd8e",
       "sourceSha256": "b3b83c9e47a39069acbb0a42aa1e89adb6be1a6aaa77cc887358db533af49ff9",
-      "changed": "Cleaned.problem typed 'string | undefined' (was 'string'), for exactOptionalPropertyTypes; no behaviour change",
+      "changed": "Cleaned.problem typed 'string | undefined' (was 'string'), for exactOptionalPropertyTypes; no behaviour change. LOCAL PATCH (A8 fix round 1, audit B2): cleanName and cleanEmail take off leading/trailing runs in one pass instead of the quadratic patterns /^[..]+|[..]+$/g and /[.,;:]+$/g (same result), and cleanEmail tests the length before the pattern; see MIGRATION-MAP.md",
       "sourcePath": "src/text.ts"
     },
     "src/vendor/xlsx.ts": {
-      "sha256": "189b4cac22694493512d306dd73c09e263985df7e9242f6051fc715192ba998a",
+      "sha256": "2adb62088af0dbe2a21186f031b30b786ef431c46b50fa615c73dab20c132a74",
       "sourceSha256": "3f456c9e971448a4524c3966692fd1c1aad74462656177c5eb02e453902817d0",
-      "changed": "import of the zip writer './vendor/zip' -> './zip' (the file now lives beside it); nothing else. The template still has the Weight, Dues paid on and Reason columns of the voter-list roll sheet, which the cut importer does not read (they are reported as unknown columns)",
+      "changed": "import of the zip writer './vendor/zip' -> './zip' (the file now lives beside it). The template still has the Weight, Dues paid on and Reason columns of the voter-list roll sheet, which the cut importer does not read (they are reported as unknown columns). LOCAL PATCH (A8 fix round 1, audit B1 and B2): every tag the reader looks for (row, c, t, si, rPh, v, numFmt, xf, cellXfs, sheet, Relationship) is found by forward indexOf scans instead of regular expressions that rescan to the end of the text for each unterminated tag (quadratic); the r:id is compared as plain text, not put into a RegExp; each cell is cut to MAX_CELL characters; same rows for a well formed sheet (test/sheet-equivalence.test.ts). LOCAL PATCH (A8 fix round 2, audit B3 and B4): hard limits checked while reading (16 MB unpacked for all parts together, 400,000 cells, 100,000 rows, 400,000 shared strings, 65,000 cell styles, 1,000 number formats), each with a plain message; the date test is computed once per number format; unreadable cells (error cell, formula with no saved value, missing shared string) are recorded in `unreadableCells` for the importer; see MIGRATION-MAP.md",
       "sourcePath": "src/xlsx.ts"
     },
     "src/vendor/importer.ts": {
-      "sha256": "4858a4c116bbaac94350e40c6e5578966efb0c0750a7e26fc3a5a4e1416b4843",
+      "sha256": "d7a80f470d0652182108a4c106727b97606698d973ba7746da28866d36ebb0b9",
       "sourceSha256": "5165bcdc5f2e93fb0bcf26c9f4c90c5ebc9f87b6de552c927d4ebfa634076851",
-      "changed": "CUT: the reason, weight and dues columns (aliases, Field names, RawRow, normalizeRows, mend labels), the import of reasons.ts, parseWeight and parseDate, and the per-unit weight inheritance; NewRow comes from the sliced model.ts. Everything else as the source",
+      "changed": "CUT: the reason, weight and dues columns (aliases, Field names, RawRow, normalizeRows, mend labels), the import of reasons.ts, parseWeight and parseDate, and the per-unit weight inheritance; NewRow comes from the sliced model.ts. Everything else as the source. LOCAL PATCH (A8 fix round 1, audit B2 and the attend refusal): the heading normaliser drops (...) in one pass (was the quadratic /(.*?)/g); the per-unit grouping pushes instead of copying the group for every row; normalizeRows and parseUpload also return badAttend, the sheet rows whose 'Allowed to attend' cannot be read; LOCAL PATCH (A8 fix round 2, audit B4): parseUpload also returns attendHeadings (the heading of every column that reads as Allowed to attend) and each raw row says whether its attend cell could not be read (an xlsx error cell, a formula with no saved value, a missing shared string, or a value cut by the 200-character limit), which makes it a badAttend row; see MIGRATION-MAP.md",
       "sourcePath": "src/importer.ts"
     },
     "src/vendor/model.ts": {

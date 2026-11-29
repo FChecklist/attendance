@@ -1,6 +1,6 @@
 // A6: the HTTP router. One function, handle(request, env, now), for the Pages Function, a dev server and the tests. It mounts the sign-in routes, the member and staff routes
-// of this slice, the team routes, the A5 snapshot import and (A7) the attendance routes: sessions, marks, the sheet, a voter's own rows and the public counts. (The roster upload, the pages and the
-// audit pages come in later slices.) Trimmed from voter-list src/handler.ts.
+// of this slice, the team routes, the A5 snapshot import, (A7) the attendance routes: sessions, marks, the sheet, a voter's own rows and the public counts, and (A8) the blank template and the
+// upload of a sheet that makes a list. (The pages and the audit pages come in later slices.) Trimmed from voter-list src/handler.ts.
 //
 // Rules kept from the source: a write (anything but GET and HEAD) needs the header `x-att: 1` (a form on another site cannot set it) and, when the browser sends an Origin, the same host (CSRF);
 // every answer is `no-store` with the usual security headers; cookies are HttpOnly, SameSite=Strict and Secure (test mode alone drops Secure, and test mode is refused on https: src/mode.ts).
@@ -12,6 +12,8 @@ import type { Env } from "./db";
 import { HttpError } from "./errors";
 import { FROM_SNAPSHOT_PATH, fromSnapshotRoute } from "./intake";
 import { testMode } from "./mode";
+import { myRosters, ROSTER_MAX_BODY, uploadRoster, type RosterInput } from "./roster";
+import { buildTemplateXlsx, TEMPLATE_CSV } from "./template";
 import { inviteCoOrganizer, listTeam, myLists, removeCoOrganizer } from "./team";
 
 const MAX_BODY = 100_000;
@@ -28,7 +30,8 @@ function cookies(req: Request): Record<string, string> {
 const setCookie = (env: Env, name: string, value: string, maxAgeSec: number) => `${name}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${testMode(env) ? "" : "; Secure"}`;
 
 type Params = Record<string, string>;
-interface Req { req: Request; env: Env; now: number; url: URL; params: Params; ip: string; body: () => Promise<Record<string, unknown>> }
+/** `body(max)`: the JSON body, read at most `max` bytes (default MAX_BODY, 100 kB; only the roster upload asks for more). */
+interface Req { req: Request; env: Env; now: number; url: URL; params: Params; ip: string; body: (max?: number) => Promise<Record<string, unknown>> }
 type Handler = (r: Req) => Promise<Response>;
 const routes: Array<{ method: string; re: RegExp; keys: string[]; h: Handler }> = [];
 function route(method: string, path: string, h: Handler) {
@@ -38,6 +41,20 @@ function route(method: string, path: string, h: Handler) {
 }
 /** For tests: every route the router answers. */
 export const routeTable = () => routes.map((x) => ({ method: x.method, re: x.re }));
+
+/** The body as text, read at most `max` bytes: a declared size over the limit is refused unread, and a body that is longer than it says (or has no size) is cut off at the limit, never read to the end. null = too large. */
+async function readLimited(req: Request, max: number): Promise<string | null> {
+  const declared = Number(req.headers.get("content-length") ?? 0); if (Number.isFinite(declared) && declared > max) return null;
+  if (!req.body) return "";
+  const reader = req.body.getReader(); const chunks: Uint8Array[] = []; let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read(); if (done) break;
+    total += value.byteLength; if (total > max) { await reader.cancel(); return null; }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(total); let at = 0; for (const c of chunks) { all.set(c, at); at += c.byteLength; }
+  return new TextDecoder("utf-8", { fatal: false }).decode(all);
+}
 
 const str = (v: unknown, max = 500): string => (typeof v === "string" ? v.slice(0, max) : "");
 const SENT = { ok: true, message: "If that e-mail ID can be reached, a six-digit code is on its way." };   // the same words for every address
@@ -129,6 +146,15 @@ route("GET", "/api/lists/:sid/attendance/sessions/:aid/sheet.csv", async (r) => 
 route("POST", "/api/lists/:sid/attendance/sessions/:aid/mark", async (r) => { const c = await staffAny(r); const b = await r.body(); return json(await markByTeam(c, r.params.aid!, b.voterId)); });
 route("POST", "/api/lists/:sid/attendance/sessions/:aid/close", async (r) => { const c = await staffAny(r); await r.body(); return json(await closeSession(c, r.params.aid!)); });
 
+// ------------------------------------------------------------------------------------------------------------------ upload lists (A8)
+// The blank sheet is public (it holds no data). The upload needs a staff session (a voter's cookie is not one), the CSRF header and Origin like every write (handle), and then the rules of
+// src/roster.ts (a listed Organizer, or signup open; 20 an hour; size and rows before parsing). This route alone may carry a body up to ROSTER_MAX_BODY (an 8 MB workbook as base64).
+const file = (body: Uint8Array | string, type: string, filename: string) => new Response(body as BodyInit, { headers: { "content-type": type, "content-disposition": `attachment; filename="${filename}"`, ...SEC_HEADERS } });
+route("GET", "/api/attendance/template.xlsx", async () => file(buildTemplateXlsx(300), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "attendance-list-template.xlsx"));
+route("GET", "/api/attendance/template.csv", async () => file(TEMPLATE_CSV, "text/csv; charset=utf-8", "attendance-list-template.csv"));
+route("POST", "/api/attendance/rosters", async (r) => { const s = await staffSession(r); const x = await uploadRoster(r.env, r.now, s.email, (await r.body(ROSTER_MAX_BODY)) as RosterInput); return json(x, x.dryRun ? 200 : 201); });
+route("GET", "/api/attendance/rosters", async (r) => json(await myRosters(r.env, (await staffSession(r)).email)));
+
 // ------------------------------------------------------------------------------------------------------------------ the entry point
 export async function handle(req: Request, env0: Env, now: number = Date.now()): Promise<Response> {
   const url = new URL(req.url);
@@ -146,10 +172,9 @@ export async function handle(req: Request, env0: Env, now: number = Date.now()):
       const m = rt.re.exec(url.pathname); if (!m) continue;
       const params: Params = {}; rt.keys.forEach((k, i) => { params[k] = m[i + 1]!; });
       let cached: Record<string, unknown> | null = null;
-      const body = async () => {
+      const body = async (max = MAX_BODY) => {
         if (cached) return cached;
-        const len = Number(req.headers.get("content-length") ?? 0); if (len > MAX_BODY) throw new HttpError(413, "That is too large.", "too_large");
-        const text = await req.text(); if (text.length > MAX_BODY) throw new HttpError(413, "That is too large.", "too_large");
+        const text = await readLimited(req, max); if (text === null) throw new HttpError(413, "That is too large.", "too_large");
         if (!text.trim()) return (cached = {});
         try { const j = JSON.parse(text); if (!j || typeof j !== "object" || Array.isArray(j)) throw 0; return (cached = j as Record<string, unknown>); } catch { throw new HttpError(400, "The request could not be read.", "bad_json"); }
       };

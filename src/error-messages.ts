@@ -1,5 +1,5 @@
 // Copied from voter-list src/error-messages.ts (A7), not vendored. Changes: `SHARED` lists only what THIS service can say (checked against src/*.ts), the Voter List texts are gone,
-// and ERR.noFrozenList is new (a session needs a snapshot). The roster entries (notOrganizer, badFormat, ... UPLOAD_ERRORS, ROSTER_WHY, COUNTRY_TZ) are kept for A8, which reads them.
+// and ERR.noFrozenList is new (a session needs a snapshot). The roster entries (notOrganizer, badFormat, ... UPLOAD_ERRORS, ROSTER_WHY, COUNTRY_TZ) are read by src/roster.ts (A8). Both size messages the upload checks before it reads a file ("larger than 8 MB", "larger than 3 MB") are in UPLOAD_ERRORS.
 // Every error or status message the attendance pages can show, and every other text the server builds for them (the session modes, the reasons a
 // sheet row is left out, the country names). One list, used by the server (src/attendance.ts) and by the Hindi and wording tests.
 // A text built here is shown on pages that have a language button, so each one has a Hindi line in public/assets/lang/hi.js (a test checks it).
@@ -44,6 +44,25 @@ export const ROSTER_WHY = {
   duplicate: "The same ID and e-mail ID appear earlier.",
 } as const;
 
+/** The real upload is refused while "Allowed to attend" holds a value that is not Yes or No (A8 audit fix). It names the sheet rows (the first ten, then how many more), never a name or an address. */
+export const attendRefused = (rows: number[]): string => {
+  const shown = rows.slice(0, 10).join(", "), more = rows.length - 10;
+  return `The 'Allowed to attend' column must hold Yes or No, or be left empty. ${rows.length === 1 ? "Row" : "Rows"} ${shown}${more > 0 ? ` and ${more} more` : ""} ${rows.length === 1 ? "holds" : "hold"} something else, so nothing was uploaded. Please correct ${rows.length === 1 ? "it" : "them"} and upload again.`;
+};
+
+const rowsText = (rows: number[]) => { const shown = rows.slice(0, 10).join(", "), more = rows.length - 10; return `${rows.length === 1 ? "Row" : "Rows"} ${shown}${more > 0 ? ` and ${more} more` : ""}`; };
+/**
+ * Why the real upload is refused for "Allowed to attend", or null (A8 fix round 2, audit B4). Rows and headings only: never a name or an address.
+ * `unreadable`: rows whose value is not Yes or No or cannot be read; `conflicts`: rows of one person that disagree; `headings`: the headings of the attend columns (two or more refuse).
+ */
+export const attendRefusal = (unreadable: number[], conflicts: number[], headings: string[]): string | null => {
+  const parts: string[] = [];
+  if (headings.length > 1) parts.push(`Two columns are headed like 'Allowed to attend' (${headings.slice(0, 4).map((h) => `'${h.slice(0, 40)}'`).join(", ")}), and it is not clear which one counts. Please keep one of them.`);
+  if (conflicts.length) parts.push(`${rowsText(conflicts)} ${conflicts.length === 1 ? "is" : "are"} the same person with different answers in 'Allowed to attend' (Yes on one row, No on another). Please keep one row for each person, or make the rows agree.`);
+  if (unreadable.length) parts.push(`The 'Allowed to attend' column must hold Yes or No, or be left empty. ${rowsText(unreadable)} ${unreadable.length === 1 ? "holds" : "hold"} something else (a value that is not Yes or No, an error, a formula with no saved result, or a value over 200 characters). Please correct ${unreadable.length === 1 ? "it" : "them"}.`);
+  return parts.length ? `${parts.join(" ")} Nothing was uploaded.` : null;
+};
+
 /** Countries a roster may name, with minutes from UTC. */
 export const COUNTRY_TZ: Record<string, number> = { India: 330, Bangladesh: 360, Bhutan: 360, Nepal: 345, "Sri Lanka": 330, Singapore: 480, "United Arab Emirates": 240, "United Kingdom": 0, "United States": -300 };
 export const badCountry = (countries: string[]) => `Please choose a country from the list: ${countries.join(", ")}.`;
@@ -54,6 +73,8 @@ export const UPLOAD_ERRORS: readonly string[] = [
   "The Excel file is empty.", "There is nothing to read. Please choose a file or paste the list.", "The heading row was found but there are no people below it.",
   "More than 6000 rows. Please split the list.",
   "This does not look like an Excel (.xlsx) file.", "This Excel file has too many parts.", "The Excel file is damaged.", "This Excel file expands to an unreasonable size.",
+  "This Excel file has more than 400,000 cells. Please split the list.", "This Excel file has more than 100,000 rows. Please split the list.", "This Excel file has more than 400,000 shared strings. Please split the list.",
+  "This Excel file has more than 65,000 cell styles. Please save it again without the extra formatting.", "This Excel file has more than 1,000 number formats. Please save it again without the extra formatting.",
   "This Excel file uses a compression this reader does not know.", "This Excel file is larger than 8 MB. Please split the list.", "The first sheet of the Excel file could not be found.",
   "This file is larger than 3 MB. Please split the list.", "A quotation mark was opened and never closed. Please check the file.",
 ];
