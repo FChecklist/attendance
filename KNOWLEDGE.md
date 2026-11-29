@@ -23,4 +23,4 @@ README.md has the full rules and CHANGELOG.md the history.
 - The library is a research tool, not legal advice; check the values you pass against your own rules (README).
 
 ## Test
-`bun test`
+`bun run test` (a bare `bun test` also picks up the record-only old tests under `split/`, which cannot run here)
