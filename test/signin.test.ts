@@ -19,6 +19,7 @@ const rowsOf = (w: World, sql: string, ...v: unknown[]) => w.raw.query(sql).all(
 const SAME = (a: any, b: any) => { expect(a.status).toBe(b.status); expect(a.json).toEqual(b.json); };
 const MINUTE = 60_000;
 
+const ONE_PLACE = { "cf-connecting-ip": "198.51.100.9" };   // one place for every request of a test that counts requests per address
 describe("ported: sign in with an e-mailed six-digit code", () => {
   test("a known person signs in, sees only their lists, signs out; the session is gone afterwards", async () => {
     const w = await makeWorld("live");
@@ -128,7 +129,7 @@ describe("no user enumeration", () => {
   test("the rate limit answers unknown and known addresses alike (it counts before it looks)", async () => {
     const w = await makeWorld("live");
     const out: number[][] = [[], []];
-    for (let i = 0; i < 6; i++) { out[0]!.push((await w.call("POST", "/api/auth/start", { email: ORG })).status); out[1]!.push((await w.call("POST", "/api/auth/start", { email: "stranger@sample.example" })).status); }
+    for (let i = 0; i < 6; i++) { out[0]!.push((await w.call("POST", "/api/auth/start", { email: ORG }, undefined, ONE_PLACE)).status); out[1]!.push((await w.call("POST", "/api/auth/start", { email: "stranger@sample.example" }, undefined, ONE_PLACE)).status); }
     expect(out[0]).toEqual(out[1]); expect(out[0]).toEqual([200, 200, 200, 200, 429, 429]);
   });
   test("an unknown or malformed link and an erased list do not look the same, but a link never shows who is on the list", async () => {
@@ -151,16 +152,16 @@ describe("codes, attempts and rate limits", () => {
     // the hash depends on the PEPPER: the same code under another pepper does not verify
     expect(row.code_hash).not.toBe(await (async () => { const { sha256Hex } = await import("../src/vendor/crypto"); return sha256Hex(`otp|${ORG}|staff||${code}`); })());
   });
-  test("5 wrong tries from one place stop that place; another place still has its tries; 20 in all kill the code", async () => {
+  test("4 wrong tries from one place stop that place; another place still has its tries; 10 in all kill the code", async () => {
     const w = await makeWorld("live");
     await w.call("POST", "/api/auth/start", { email: ORG });
     const good = w.code(ORG), wrong = good === "000001" ? "000002" : "000001";
     const from = (ip: string, code: string) => w.call("POST", "/api/auth/verify", { email: ORG, code }, undefined, { "cf-connecting-ip": ip });
-    for (let i = 0; i < 5; i++) expect((await from("203.0.113.1", wrong)).status).toBe(401);
+    for (let i = 0; i < 4; i++) expect((await from("203.0.113.1", wrong)).status).toBe(401);
     expect((await from("203.0.113.1", good)).status).toBe(401);                       // that place has used its tries, even with the right code
-    for (let i = 0; i < 15; i++) await from(`203.0.113.${10 + i}`, wrong);            // 5 + 15 = 20 wrong tries against this code
+    for (let i = 0; i < 6; i++) await from(`203.0.113.${10 + i}`, wrong);             // 4 + 6 = 10 wrong tries against this code
     expect((await from("203.0.113.99", good)).status).toBe(401);                      // dead for everyone
-    expect(rowsOf(w, "SELECT attempts FROM otp_codes")[0].attempts).toBeGreaterThanOrEqual(20);
+    expect(rowsOf(w, "SELECT attempts FROM otp_codes")[0].attempts).toBeGreaterThanOrEqual(10);
     // a fresh code works
     await w.call("POST", "/api/auth/start", { email: ORG }); w.clock.now += 1;
     expect((await from("203.0.113.120", w.code(ORG))).status).toBe(200);
@@ -174,7 +175,7 @@ describe("codes, attempts and rate limits", () => {
   test("at most 4 codes an hour and 8 a day for one address; the rate-limit keys hold no address and no IP", async () => {
     const w = await makeWorld("live");
     const st: number[] = [];
-    for (let h = 0; h < 3; h++) { for (let i = 0; i < 5; i++) st.push((await w.call("POST", "/api/auth/start", { email: ORG })).status); w.clock.now += 61 * MINUTE; }
+    for (let h = 0; h < 3; h++) { for (let i = 0; i < 5; i++) st.push((await w.call("POST", "/api/auth/start", { email: ORG }, undefined, ONE_PLACE)).status); w.clock.now += 61 * MINUTE; }
     expect(st.slice(0, 5)).toEqual([200, 200, 200, 200, 429]);
     expect(st.filter((s) => s === 200).length).toBe(8);   // 4 + 4, then the day's 8 are used
     expect(st.slice(10)).toEqual([429, 429, 429, 429, 429]);

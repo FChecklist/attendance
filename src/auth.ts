@@ -7,7 +7,9 @@
 //     that was asked for earlier.
 //   * Member sign-in (a voter, per list link) is for people on the NEWEST snapshot of that list only (att_people.email_id of the highest att_snapshots.seq). A person a newer file left out gets no code, cannot use one and loses their member session. Nobody else gets a code or a mail, with the same answer, so the list cannot be read through this door.
 //   * Rate-limit keys never hold an address (the database refuses it): they hold the private code of the address (HMAC with the PEPPER) and a keyed hash of the IP.
-//   * The code is an HMAC of address, purpose, list and code (PEPPER); expires in 10 minutes; 20 wrong tries in total kill it, and one place may use only 5 of them (per code) and 10 an hour per address; one use only. Only WRONG tries are counted, atomically, and a right code gives its counts back. There is NO limit per address that all places share (the source has none either): a stranger cannot lock a person out from one place.
+//   * The code is an HMAC of address, purpose, list and code (PEPPER); expires in 10 minutes; 20 wrong tries in total kill it, and one place may use only 4 of them (per code) and 8 an hour per address; one use only. Only WRONG tries are counted, atomically, and a right code gives its counts back.
+//   * Code REQUESTS are counted per address AND place (4 an hour, 8 a day there), so one stranger at one place cannot use up the person's requests. The only limit per address that all places share is a CEILING against mail bombing: 15 codes an hour and 30 a day.
+//     Anyone who reaches it from 4 or more places can still make the person wait: that is documented (SECURITY.md), not hidden. A new request never makes a live code stop working: ALL live codes of the address are checked (the ceiling bounds how many there are).
 //   * The cookie names are `att` (staff) and `attm` (member): Voter List's `vl` and `vlm` are never read. Sessions are stored as sha256(PEPPER|token), never the token.
 //   * Member mail carries list_id. Nothing is written for an erased list (the database refuses it too: migrations/0001_core.sql).
 //   * No voter-list parts: no purge of withdrawn voters, no payment, no Hosts invitation mail, no newcomer allowance.
@@ -26,9 +28,13 @@ export const HOST_SESSION_MS = 12 * 3_600_000;
 export const MEMBER_SESSION_MS = 8 * 3_600_000;
 export const COOKIE_STAFF = "att";
 export const COOKIE_MEMBER = "attm";
-const MAX_ATTEMPTS_TOTAL = 20;   // wrong tries allowed against one code, from anywhere (a million codes: 20 guesses is a 1 in 50,000 chance)
-const MAX_ATTEMPTS_PER_IP = 5;   // ... of which one place may use only 5 per code, so a stranger cannot burn the person's tries alone
-const MAX_WRONG_PER_PLACE_ADDRESS = 10;   // wrong tries one place may make against one address in an hour (any code). Per place AND address: no stranger can fill another place's allowance
+const MAX_ATTEMPTS_TOTAL = 10;   // wrong tries allowed against one code, from anywhere (a million codes: 10 guesses is a 1 in 100,000 chance)
+const MAX_ATTEMPTS_PER_IP = 4;   // ... of which one place may use only 4 per code, so a stranger at one place cannot burn the person's tries alone
+export const MAX_CODES_PER_PLACE_HOUR = 4;     // code requests for one address from one place
+export const MAX_CODES_PER_PLACE_DAY = 8;
+export const MAX_CODES_PER_ADDRESS_HOUR = 15;  // ceiling over all places, against mail bombing only (so at most 15 live codes at a time)
+export const MAX_CODES_PER_ADDRESS_DAY = 30;
+const MAX_WRONG_PER_PLACE_ADDRESS = 8;   // wrong tries one place may make against one address in an hour (any code). Per place AND address: no stranger can fill another place's allowance
 
 export interface Session { kind: "staff" | "member"; email: string; listId: string | null }
 export interface SignInList { id: string; name: string }
@@ -105,15 +111,21 @@ export async function startCode(env: Env, rawEmail: string, purpose: "staff" | "
   if (randomInt(20) === 0) { try { await purgeStale(env, now); } catch { /* housekeeping must never turn a sign-in into an error */ } }
   const pid = await pseudonym(env, email);
   await rateLimit(env, `otp-ip:${await ipKey(env, ip)}`, 60, 3_600_000, now);
-  await rateLimit(env, `otp-p:${purpose}:${pid}`, 4, 3_600_000, now, "Several codes were sent to this e-mail ID already. Please check the inbox (and the spam folder), or try again in an hour.");
-  await rateLimit(env, `otp-p-day:${purpose}:${pid}`, 8, 86_400_000, now, "This e-mail ID has had all its codes for today. Please try again tomorrow.");
+  // per address AND place first, so a place that is over its own limit does not use up the ceiling; the ceiling (all places together) comes last
+  const ik = await ipKey(env, ip);
+  const tooMany = "Several codes were sent to this e-mail ID already. Please check the inbox (and the spam folder), or try again in an hour.";
+  const tooManyToday = "This e-mail ID has had all its codes for today. Please try again tomorrow.";
+  await rateLimit(env, `otp-pp:${purpose}:${list?.id ?? ""}:${pid}:${ik}`, MAX_CODES_PER_PLACE_HOUR, 3_600_000, now, tooMany);
+  await rateLimit(env, `otp-pp-day:${purpose}:${list?.id ?? ""}:${pid}:${ik}`, MAX_CODES_PER_PLACE_DAY, 86_400_000, now, tooManyToday);
+  await rateLimit(env, `otp-p:${purpose}:${pid}`, MAX_CODES_PER_ADDRESS_HOUR, 3_600_000, now, tooMany);
+  await rateLimit(env, `otp-p-day:${purpose}:${pid}`, MAX_CODES_PER_ADDRESS_DAY, 86_400_000, now, tooManyToday);
   const dummy = async () => { await codeHash(env, email, purpose, list?.id ?? null, "000000"); };   // the same small work whether or not a code is made, so the time tells nothing
   if (list && !(await listLive(env, list.id))) throw erasedError();
   const known = list ? await onList(env, list.id, email) : await knownStaff(env, email);
   if (!known) { await dummy(); return; }
   const code = String(randomInt(1_000_000)).padStart(6, "0");
   try {
-    // earlier live codes stay valid (at most the 3 newest are checked), so a stranger asking for a code cannot break the real person's code
+    // earlier live codes stay valid: verifyCode checks ALL live codes of the address (the ceiling above keeps them to 15), so nobody's request can break the real person's code
     await env.DB.prepare("INSERT INTO otp_codes (email, purpose, list_id, code_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)")
       .bind(email, purpose, list?.id ?? null, await codeHash(env, email, purpose, list?.id ?? null, code), now, now + OTP_TTL_MS).run();
   } catch (e) { if (isErased(e)) throw erasedError(); throw e; }
@@ -138,26 +150,28 @@ export async function verifyCode(env: Env, rawEmail: string, rawCode: string, pu
   await rateLimit(env, `verify-ip:${ik}`, 200, 3_600_000, now);
   if (!email) throw bad;
   const pid = await pseudonym(env, email);
-  // Only WRONG tries are counted, and per place: nothing here is shared by all places for one address, so a stranger cannot use up a person's allowance.
+  // Only WRONG tries are counted, and per place and address (a stranger at one place cannot use up another place's tries). What is shared by all places is only each code's total of 10 wrong tries.
   // Every try is claimed first (one atomic statement each, so parallel requests cannot all slip under a limit) and a right code gives its claims back.
   const placeKey = `verify-fail:${purpose}:${listId ?? ""}:${pid}:${ik}`;
   if (!(await claim(env, placeKey, MAX_WRONG_PER_PLACE_ADDRESS, 3_600_000, now))) throw bad;   // this place has used its wrong tries for this address
-  const live = (await env.DB.prepare("SELECT id, code_hash, attempts FROM otp_codes WHERE email = ? AND purpose = ? AND IFNULL(list_id,'') = ? AND used_at IS NULL AND expires_at > ? ORDER BY id DESC LIMIT 3")
+  const live = (await env.DB.prepare("SELECT id, code_hash, attempts FROM otp_codes WHERE email = ? AND purpose = ? AND IFNULL(list_id,'') = ? AND used_at IS NULL AND expires_at > ? ORDER BY id DESC LIMIT 40")
     .bind(email, purpose, listId ?? "", now).all<{ id: number; code_hash: string; attempts: number }>()).results.filter((r) => r.attempts < MAX_ATTEMPTS_TOTAL);
-  const row = live[0];
-  if (!row) throw bad;
-  const failKey = `otp-fail:${row.id}:${ik}`;
-  if (!(await claim(env, failKey, MAX_ATTEMPTS_PER_IP, OTP_TTL_MS, now))) throw bad;   // this place has used its tries for this code; others still have theirs
-  // one atomic UPDATE per code: a code that already took 20 is not touched (changes = 0), however many requests run at once
-  const took = await env.DB.batch(live.map((r) => env.DB.prepare("UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ? AND attempts < ?").bind(r.id, MAX_ATTEMPTS_TOTAL))) as Array<{ meta?: { changes?: number } }>;
-  const open = live.filter((_r, i) => took[i]?.meta?.changes);
+  if (!live.length) throw bad;
+  // this place's try is claimed against EVERY live code (one atomic statement each); a code this place has used its 4 tries on is left out of this try
+  const claims = await env.DB.batch(live.map((r) => env.DB.prepare("INSERT INTO rate_hits (k, ts) SELECT ?, ? WHERE (SELECT COUNT(*) FROM rate_hits WHERE k = ? AND ts > ?) < ?")
+    .bind(`otp-fail:${r.id}:${ik}`, now, `otp-fail:${r.id}:${ik}`, now - OTP_TTL_MS, MAX_ATTEMPTS_PER_IP))) as Array<{ meta?: { changes?: number } }>;
+  const claimed = live.filter((_r, i) => claims[i]?.meta?.changes);
+  if (!claimed.length) throw bad;   // this place has used its tries for every live code; others still have theirs
+  // one atomic UPDATE per code: a code that already took its last try is not touched (changes = 0), however many requests run at once
+  const took = await env.DB.batch(claimed.map((r) => env.DB.prepare("UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ? AND attempts < ?").bind(r.id, MAX_ATTEMPTS_TOTAL))) as Array<{ meta?: { changes?: number } }>;
+  const open = claimed.filter((_r, i) => took[i]?.meta?.changes);
   if (!open.length) throw bad;
   if (!/^\d{6}$/.test(code)) throw bad;
   const ch = await codeHash(env, email, purpose, listId, code);
   const hit = open.find((r) => timingSafeEqual(r.code_hash, ch));
   if (!hit) throw bad;
-  // a right code: the tries claimed for it are given back (the code is spent anyway; the other live codes and the place keep their counts)
-  await env.DB.batch([refund(env, placeKey, now), refund(env, failKey, now), ...open.filter((r) => r.id !== hit.id).map((r) => env.DB.prepare("UPDATE otp_codes SET attempts = attempts - 1 WHERE id = ? AND attempts > 0").bind(r.id))]);
+  // a right code: the tries claimed are given back (the code is spent anyway; this place's tries on the other codes are given back too, nobody else's count changes)
+  await env.DB.batch([refund(env, placeKey, now), ...claimed.map((r) => refund(env, `otp-fail:${r.id}:${ik}`, now)), ...open.filter((r) => r.id !== hit.id).map((r) => env.DB.prepare("UPDATE otp_codes SET attempts = attempts - 1 WHERE id = ? AND attempts > 0").bind(r.id))]);
   const used = await env.DB.prepare("UPDATE otp_codes SET used_at = ? WHERE id = ? AND used_at IS NULL").bind(now, hit.id).run();
   if (!used.meta?.changes) throw bad;   // a second device raced and lost: one code, one sign-in
   // The person must still be known now (a code asked for before an erase, or before a removal, is worth nothing afterwards).
