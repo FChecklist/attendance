@@ -170,6 +170,18 @@ function readRows(raw: readonly unknown[], snap: Snapshot, byEmail: Map<string, 
     else if (own.get(row.emailId)?.mode === "in_person") superseded.push(row);
     else active.push(row);
   }
+  // A proxy row's mode must agree with the holder's own recorded row (the holder is the one attending). A remote holder cannot have an
+  // in-person proxy row (rows are made with the holder's mode, which never goes down): that is refused. A remote proxy row whose holder is
+  // now in person is normal (the holder checked in in person later), so it is corrected to in person. A holder with no own row is left alone.
+  const modeProblems: Problem[] = [];
+  const agreed = (row: AttendanceRow): AttendanceRow => {
+    const h = own.get(row.heldBy!);
+    if (!h || h.mode === row.mode) return row;
+    if (row.mode === "in_person") { modeProblems.push({ field: "rows", message: `A row for ${row.emailId} says the proxy was checked in in person, but ${row.heldBy}, who holds it, is recorded as remote. The rows disagree, so we have not used them.` }); return row; }
+    return { ...row, mode: "in_person" };
+  };
+  for (const list of [active, superseded, ended]) list.forEach((r, i) => { list[i] = agreed(r); });
+  if (modeProblems.length) return refused(modeProblems);
   const proxyBy = new Map<string, AttendanceRow>();
   for (const row of active) {
     if (proxyBy.has(row.emailId)) {

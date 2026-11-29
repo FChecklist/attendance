@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.1 audit follow-ups of AT-3 (not released; release date blank)
+
+- **Record binds who was counted:** two different confirmed proxies of equal weight used to give the same hash. `working` now has `countedHash` (sha256 of the exact counted people and each counted principal with the holder it was counted for, each e-mail ID hashed; no address in the record; order does not matter), `countedOwn` and `countedProxies`. README says these hashes can be guessed for small lists and are personal data.
+- **Proxy row mode:** a proxy row's mode must agree with the holder's own row. In person proxy row with a remote-only holder is refused; a remote proxy row whose holder is later in person is corrected to in person in `effectiveRows`. We chose this because the second case is a normal sequence and refusing it would block check-in, while the first cannot come from this library.
+- README: only the quorum figure is authoritative, not a sum of effective rows (shared units, holder without own row, cap).
+- Tests: `test/audit-r2.test.ts` (4 of its 8 tests fail without the fix).
+
+
 ## 0.6.0 fix before audit (still not released)
 
 - **Wrong quorum fixed:** `computeQuorum` counted every proxy the snapshot showed for a present holder, so a proxy the holder declined was still counted. A present entry can now carry `proxiesConfirmed` (the principals the holder confirmed). Only principals the snapshot shows for that holder may be named; naming another is refused and never counted. A shown proxy not in the list is not counted and is reported as `proxy_not_confirmed`.
