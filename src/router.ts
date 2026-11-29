@@ -1,9 +1,11 @@
 // A6: the HTTP router. One function, handle(request, env, now), for the Pages Function, a dev server and the tests. It mounts the sign-in routes, the member and staff routes
-// of this slice, the team routes and the A5 snapshot import. (Sessions, marks and the audit pages come in A7 and later.) Trimmed from voter-list src/handler.ts.
+// of this slice, the team routes, the A5 snapshot import and (A7) the attendance routes: sessions, marks, the sheet, a voter's own rows and the public counts. (The roster upload, the pages and the
+// audit pages come in later slices.) Trimmed from voter-list src/handler.ts.
 //
 // Rules kept from the source: a write (anything but GET and HEAD) needs the header `x-att: 1` (a form on another site cannot set it) and, when the browser sends an Origin, the same host (CSRF);
 // every answer is `no-store` with the usual security headers; cookies are HttpOnly, SameSite=Strict and Secure (test mode alone drops Secure, and test mode is refused on https: src/mode.ts).
 // The cookie names are `att` (staff) and `attm` (member); Voter List's cookies are never read. A body that is not an HttpError ends as a plain 500 with no detail, and the log says nothing but a fixed line.
+import { closeSession, createSession, listSessions, markByTeam, markSelf, myRows, openSession, publicSession, publicSessions, sheetCsv, staffCtx, type ListRow, type StaffCtx } from "./attendance";
 import { pseudonym } from "./audit";
 import { checkTurnstile, COOKIE_MEMBER, COOKIE_STAFF, endSession, MEMBER_SESSION_MS, rateLimit, sessionFrom, startCode, STAFF_SESSION_MS, verifyCode, type Session } from "./auth";
 import type { Env } from "./db";
@@ -45,10 +47,9 @@ async function staffSession(r: Req): Promise<Session> {
   if (!s || s.kind !== "staff") throw new HttpError(401, "Please sign in.", "signed_out");
   return s;
 }
-interface ListRow { id: string; name: string; erased_at: number | null }
 const listBySlug = async (r: Req): Promise<ListRow> => {
   const slug = r.params.slug!;
-  const l = /^[0-9a-f]{16}$/.test(slug) ? await r.env.DB.prepare("SELECT id, name, erased_at FROM att_lists WHERE verify_slug = ?").bind(slug).first<ListRow>() : null;
+  const l = /^[0-9a-f]{16}$/.test(slug) ? await r.env.DB.prepare("SELECT id, name, tz_offset_min, erased_at FROM att_lists WHERE verify_slug = ?").bind(slug).first<ListRow>() : null;
   if (!l) throw new HttpError(404, "This link is not valid.", "not_found");
   return l;
 };
@@ -83,7 +84,7 @@ route("POST", "/api/v/:slug/logout", async (r) => { await endSession(r.env, cook
 route("GET", "/api/v/:slug/me", async (r) => {
   const l = await liveSlug(r); const s = await sessionFrom(r.env, cookies(r.req)[COOKIE_MEMBER] ?? null, r.now);
   if (!s || s.kind !== "member" || s.listId !== l.id) throw new HttpError(401, "Please sign in with the code sent to the e-mail ID.", "signed_out");
-  return json({ email: s.email, list: { name: l.name } });   // a member's own rows come with the sessions (A7)
+  return json({ email: s.email, list: { name: l.name } });   // a member's own rows: GET /api/v/:slug/attend/me (A7)
 });
 
 // ------------------------------------------------------------------------------------------------------------------ staff: lists and taking in a snapshot file (A5)
@@ -104,6 +105,29 @@ route("DELETE", "/api/lists/:sid/team/:email", async (r) => {
   const who = (() => { try { return decodeURIComponent(r.params.email!); } catch { throw new HttpError(400, "That e-mail ID could not be read.", "bad_email"); } })();
   return json(await removeCoOrganizer(r.env, r.now, r.params.sid!, s.email, who));
 });
+
+// ------------------------------------------------------------------------------------------------------------------ attendance (A7)
+// A staff route: an erased list is 410 for everyone, a person not on the list's team 404, the role decides the rest (src/attendance.ts `need`).
+const staffAny = async (r: Req): Promise<StaffCtx> => staffCtx(r.env, r.now, (await staffSession(r)).email, r.params.sid!);
+/** The member signed in for THIS list's link (cookie `attm`), or null. The list itself decides whether they are on it. */
+const memberOf = async (r: Req, l: ListRow): Promise<Session | null> => { const s = await sessionFrom(r.env, cookies(r.req)[COOKIE_MEMBER] ?? null, r.now); return s && s.kind === "member" && s.listId === l.id ? s : null; };
+const memberOnly = async (r: Req, l: ListRow): Promise<Session> => { const s = await memberOf(r, l); if (!s) throw new HttpError(401, "Please sign in with the code sent to the e-mail ID.", "signed_out"); return s; };
+const csv = (body: string, type: string, filename: string) => new Response(body, { headers: { "content-type": type, "content-disposition": `attachment; filename="${filename.replace(/[^\w.\-]/g, "_")}"`, "content-security-policy": "sandbox; default-src 'none'", ...SEC_HEADERS } });
+// The public answer is the same for everyone except that a voter on the list, signed in for this link, also gets the title and place. A cache must tell the askers apart (Vary); every answer is no-store (above).
+const BY_COOKIE = { vary: "Cookie" };
+route("GET", "/api/v/:slug/attendance", async (r) => { const l = await liveSlug(r); const x = await publicSessions(r.env, l, (await memberOf(r, l))?.email ?? null); return json(x.body, 200, BY_COOKIE); });
+route("GET", "/api/v/:slug/attendance/:aid", async (r) => { const l = await liveSlug(r); const x = await publicSession(r.env, l, r.params.aid!, (await memberOf(r, l))?.email ?? null); return json(x.body, 200, BY_COOKIE); });
+route("GET", "/api/v/:slug/attend/me", async (r) => { const l = await liveSlug(r); return json(await myRows(r.env, l, (await memberOnly(r, l)).email)); });
+route("POST", "/api/v/:slug/attendance/:aid/here", async (r) => {
+  const l = await liveSlug(r); const b = await r.body(); const s = await memberOnly(r, l);
+  return json(await markSelf(r.env, r.now, l, s.email, r.params.aid!, b.voterId));
+});
+route("POST", "/api/lists/:sid/attendance/sessions", async (r) => json(await createSession(await staffAny(r), await r.body()), 201));
+route("GET", "/api/lists/:sid/attendance/sessions", async (r) => json(await listSessions(await staffAny(r))));
+route("GET", "/api/lists/:sid/attendance/sessions/:aid", async (r) => json(await openSession(await staffAny(r), r.params.aid!, r.url.searchParams.get("find") ?? "")));
+route("GET", "/api/lists/:sid/attendance/sessions/:aid/sheet.csv", async (r) => { const x = await sheetCsv(await staffAny(r), r.params.aid!); return csv(x.body, x.type, x.filename); });
+route("POST", "/api/lists/:sid/attendance/sessions/:aid/mark", async (r) => { const c = await staffAny(r); const b = await r.body(); return json(await markByTeam(c, r.params.aid!, b.voterId)); });
+route("POST", "/api/lists/:sid/attendance/sessions/:aid/close", async (r) => { const c = await staffAny(r); await r.body(); return json(await closeSession(c, r.params.aid!)); });
 
 // ------------------------------------------------------------------------------------------------------------------ the entry point
 export async function handle(req: Request, env0: Env, now: number = Date.now()): Promise<Response> {

@@ -1,6 +1,6 @@
 # KNOWLEDGE: attendance (Townhall Records)
 
-Version at the time of writing: 0.11.0 (see version.json; release date blank).
+Version at the time of writing: 0.12.0 (see version.json; release date blank).
 
 ## What it is
 A pure TypeScript library (quorum and check-in), with no route or screen, plus the database schema of A4 that nothing calls yet. Nothing here is deployed.
@@ -27,8 +27,11 @@ README.md has the full rules and CHANGELOG.md the history.
 ## Sign-in and roles (A6)
 `src/router.ts` is the one router (`handle(request, env, now)`); `src/auth.ts` (codes, sessions, rate limits), `src/mail.ts` (outbox and the only place that calls a mail provider), `src/mode.ts` (the only reader of `TEST_MODE`), `src/team.ts` (co-organizers). Cookies: `att` (staff) and `attm` (member). A write needs the header `x-att: 1` (Voter List's `x-vl` is not accepted) and the same Origin host. Every address goes through `addressOf` before it is compared, hashed, stored or mailed; the code goes to that form only. Staff sign-in is for known people only (a user, an active member, the `PERMANENT_HOST_EMAIL` seat, `ORGANIZERS`, or anyone when `OPEN_SIGNUP` / test mode opens signup); a voter gets a code only if the address is on that list; everyone gets the same answer. TEST_MODE counts only on http with no mail or Turnstile secret set. Sending is off unless a provider secret AND `MAIL_FROM` are set. First import of a list refuses a file issued more than 7 days ago or more than 5 minutes ahead of the server clock (`MAX_FIRST_IMPORT_AGE_MS`, `CLOCK_ALLOWANCE_MS` in `src/intake.ts`): after a hand-over in Voter List the former Organizer's old file cannot claim a list nobody holds here yet. There is still no hand-over in Attendance.
 
+## Sessions and marks (A7)
+`src/attendance.ts`, `src/error-messages.ts`, routes in `src/router.ts`. A session has `snapshot_id` (the newest snapshot when it was made) and never changes it. Rules that must stay true: marks are only INSERTed, never OR REPLACE or OR IGNORE; a person can be marked only if they are on the session's snapshot AND on the newest snapshot (both may attend), and the batch that writes the mark checks that again; `closed_at` is set in the same UPDATE that closes; an open session's `eligible` count drops people a newer snapshot left out (unless marked), a closed session's does not; every address goes through `addressOf`; the audit payloads hold private codes and ids only (no flat, no name, no address); every exported CSV cell goes through `safeCell`; an erased list is 410 before any role check. `voterId` in the API is the person key (64 hex). The test harness stands in for the Voter List (TEST-MAP.md); its SEED person (may not attend) exists only because a snapshot needs one person. A person who is on the file but may not attend can sign in (A6) and sees no title or place. A person key is `sha256(unit + "\n" + e-mail ID)`: a pure re-spelling of a flat in a newer file (`A-101` to `A101`) is a new person, so their old marks stay on the old session and they are a different person in the new one (A5 audit N7).
+
 ## Open
-- Routes exist for sign-in, the team and the snapshot import (A6, `src/router.ts`); no session or mark route and no screen yet (A7 to A9).
+- Routes exist for sign-in, the team, the snapshot import (A6) and sessions, marks, the sheet and the public counts (A7, `src/router.ts`); no roster upload, no screen, no Hindi, no cached public count, no erase route and no audit export route yet (A8 to A12).
 - The library is a research tool, not legal advice; check the values you pass against your own rules (README).
 
 ## Test
