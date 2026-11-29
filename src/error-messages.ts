@@ -44,6 +44,12 @@ export const ROSTER_WHY = {
   duplicate: "The same ID and e-mail ID appear earlier.",
 } as const;
 
+/** The real upload is refused while "Allowed to attend" holds a value that is not Yes or No (A8 audit fix). It names the sheet rows (the first ten, then how many more), never a name or an address. */
+export const attendRefused = (rows: number[]): string => {
+  const shown = rows.slice(0, 10).join(", "), more = rows.length - 10;
+  return `The 'Allowed to attend' column must hold Yes or No, or be left empty. ${rows.length === 1 ? "Row" : "Rows"} ${shown}${more > 0 ? ` and ${more} more` : ""} ${rows.length === 1 ? "holds" : "hold"} something else, so nothing was uploaded. Please correct ${rows.length === 1 ? "it" : "them"} and upload again.`;
+};
+
 /** Countries a roster may name, with minutes from UTC. */
 export const COUNTRY_TZ: Record<string, number> = { India: 330, Bangladesh: 360, Bhutan: 360, Nepal: 345, "Sri Lanka": 330, Singapore: 480, "United Arab Emirates": 240, "United Kingdom": 0, "United States": -300 };
 export const badCountry = (countries: string[]) => `Please choose a country from the list: ${countries.join(", ")}.`;

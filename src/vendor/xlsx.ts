@@ -2,7 +2,7 @@
 // Reader: central directory, stored or deflate entries (inflate via the platform's DecompressionStream, present in Workers and Bun),
 // shared strings, inline strings, booleans, numbers, and date-formatted cells turned into ISO dates. Zip-bomb guard on inflated size.
 import { zipStored } from "./zip";
-import { MAX_ROWS } from "./csv";
+import { MAX_CELL, MAX_ROWS } from "./csv";
 
 const td = new TextDecoder("utf-8");
 const te = new TextEncoder();
@@ -52,19 +52,104 @@ async function readFile(b: Uint8Array, ents: Entry[], name: string): Promise<str
 }
 
 const unesc = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#x([0-9a-f]+);/gi, (_m, h: string) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_m, d: string) => String.fromCodePoint(+d)).replace(/&amp;/g, "&");
-const textOf = (xml: string) => { let s = ""; for (const m of xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)) s += unesc(m[1]!); return s; };
+
+// LOCAL PATCH (A8 fix round 1, audit B1 and B2). The source found its tags with regular expressions such as /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g. For every tag with no closing tag such a pattern reads on to the END of the text
+// before it gives up, so n unterminated tags cost n squared steps (2 KB of zip took 100 seconds, 8 MB took hours); the same for <c>, <t>, <si>, <rPh>, <v>, <numFmt>, <xf>, <cellXfs>, <sheet>, <Relationship>, and an r:id that
+// was put into a pattern unescaped. Every one of them is now found by `indexOf` scans that only move forward, and what is remembered (where the next ">" and the next closing tag are) is never searched for twice, so the time is
+// proportional to the size of the text for ANY content. The tags found, and what is taken from them, are the same as the source's for a sheet that is well formed. Each cell is also cut (below) before it is read.
+const isWord = (c: number) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || c === 95 || (c >= 97 && c <= 122);
+/** Where the next `<name` that ends at a word boundary (the `\b` of the source patterns) starts at or after `from`, or -1. */
+function nextOpen(xml: string, name: string, from: number): number {
+  const open = "<" + name;
+  for (let s = xml.indexOf(open, from); s >= 0; s = xml.indexOf(open, s + 1)) {
+    const a = s + open.length;
+    if (a >= xml.length || !isWord(xml.charCodeAt(a))) return s;
+  }
+  return -1;
+}
+interface Tag { attrs: string; inner: string | undefined }
+/**
+ * Every `<name attrs/>` (when `selfClosing`) and `<name attrs>inner</name>` of `xml`, in order, as the source's pattern found them: an opening tag with no closing tag later in the text is skipped (and so is every later one that
+ * is not self-closing: no closing tag after one is no closing tag after the next); the text of a tag that was taken is not searched again. One pass, never back.
+ */
+function* tags(xml: string, name: string, selfClosing: boolean): Generator<Tag> {
+  const close = "</" + name + ">";
+  let pos = 0, gt = -2, closeAt = -2;   // -2: not looked for yet; -1: there is none from here on
+  for (;;) {
+    const s = nextOpen(xml, name, pos); if (s < 0) return;
+    const a = s + name.length + 1;
+    if (gt === -2 || (gt !== -1 && gt < a)) gt = xml.indexOf(">", a);
+    if (gt === -1) return;   // no tag can end any more
+    if (selfClosing && gt - 1 >= a && xml.charCodeAt(gt - 1) === 47) { yield { attrs: xml.slice(a, gt - 1), inner: undefined }; pos = gt + 1; continue; }
+    if (closeAt === -2 || (closeAt !== -1 && closeAt < gt + 1)) closeAt = xml.indexOf(close, gt + 1);
+    if (closeAt === -1) { pos = s + 1; continue; }   // not closed: skipped, like the pattern that does not match it
+    yield { attrs: xml.slice(a, gt), inner: xml.slice(gt + 1, closeAt) };
+    pos = closeAt + close.length;
+  }
+}
+/** The attribute text of every `<name ...` (no closing tag needed), up to its first ">" (or the end of the text). */
+function* openTags(xml: string, name: string): Generator<string> {
+  let pos = 0;
+  for (;;) {
+    const s = nextOpen(xml, name, pos); if (s < 0) return;
+    const a = s + name.length + 1; let gt = xml.indexOf(">", a); if (gt < 0) gt = xml.length;
+    yield xml.slice(a, gt); pos = gt;
+  }
+}
+/** The text from the first `<name` to the first `</name>` after it, or "" (the source's /<name\b[\s\S]*?<\/name>/). */
+function region(xml: string, name: string): string {
+  const s = nextOpen(xml, name, 0); if (s < 0) return "";
+  const e = xml.indexOf("</" + name + ">", s + name.length + 1); return e < 0 ? "" : xml.slice(s, e + name.length + 3);
+}
+/** Cell text: at most this many characters are kept (src/vendor/csv.ts MAX_CELL); what is read from the XML first is cut to ten times that, because "&#x10FFFF;" is ten characters for one. */
+const RAW_CAP = MAX_CELL * 10;
+const cut = (s: string) => s.slice(0, MAX_CELL);
+/** `<rPh>` (phonetic hints) are taken out, then the text of every `<t>` is joined, until MAX_CELL characters are there. */
+const textOf = (xml: string): string => {
+  let src = xml;
+  if (xml.includes("<rPh")) {
+    src = ""; let last = 0, pos = 0;
+    for (;;) {
+      const s = nextOpen(xml, "rPh", pos); if (s < 0) break;
+      const e = xml.indexOf("</rPh>", s + 4); if (e < 0) break;   // none after this one means none after any later one
+      src += xml.slice(last, s); last = e + 6; pos = last;
+    }
+    src += xml.slice(last);
+  }
+  let s = "";
+  for (const t of tags(src, "t", false)) { s += unesc(t.inner!.slice(0, RAW_CAP)); if (s.length >= MAX_CELL) break; }
+  return cut(s);
+};
+/** The text between the first `<v>` and the first `</v>` after it, as the source's /<v>([\s\S]*?)<\/v>/ (cut at RAW_CAP); undefined when there is no such pair. */
+const valueOf = (inner: string): string | undefined => { const i = inner.indexOf("<v>"); if (i < 0) return undefined; const j = inner.indexOf("</v>", i + 3); return j < 0 ? undefined : inner.slice(i + 3, Math.min(j, i + 3 + RAW_CAP)); };
+/** What is left of a number format code when "quoted text", "[colours or conditions]" and "\x" are taken out (one pass; the source used one pattern with three alternatives, quadratic in a run of "[" or quotes). */
+function bareFormat(code: string): string {
+  let out = "", i = 0, noQuote = false, noBracket = false;
+  while (i < code.length) {
+    const c = code[i]!;
+    if (c === '"' && !noQuote) { const j = code.indexOf('"', i + 1); if (j >= 0) { i = j + 1; continue; } noQuote = true; }
+    else if (c === "[" && !noBracket) { const j = code.indexOf("]", i + 1); if (j >= 0) { i = j + 1; continue; } noBracket = true; }
+    else if (c === "\\" && i + 1 < code.length && code[i + 1] !== "\n" && code[i + 1] !== "\r" && code[i + 1] !== " " && code[i + 1] !== " ") { i += 2; continue; }
+    out += c; i++;
+  }
+  return out;
+}
 const colIndex = (ref: string) => { let n = 0; for (const ch of ref.replace(/[^A-Z]/gi, "").toUpperCase()) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
 const BUILTIN_DATE = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
 
 function dateStyles(styles: string | null): Set<number> {
   const out = new Set<number>(); if (!styles) return out;
   const custom = new Map<number, string>();
-  for (const m of styles.matchAll(/<numFmt\b[^>]*numFmtId="(\d+)"[^>]*formatCode="([^"]*)"/g)) custom.set(+m[1]!, unesc(m[2]!));
-  const xfs = /<cellXfs\b[\s\S]*?<\/cellXfs>/.exec(styles)?.[0] ?? "";
+  for (const attrs of openTags(styles, "numFmt")) {
+    const id = /numFmtId="(\d+)"/.exec(attrs)?.[1], fc = /formatCode="([^"]*)"/.exec(attrs)?.[1];
+    if (id !== undefined && fc !== undefined) custom.set(+id, cut(unesc(fc.slice(0, RAW_CAP))));   // a real format code is a few dozen characters
+  }
+  const xfs = region(styles, "cellXfs");
   let i = 0;
-  for (const m of xfs.matchAll(/<xf\b[^>]*?numFmtId="(\d+)"/g)) {
-    const id = +m[1]!; const code = custom.get(id);
-    if (BUILTIN_DATE.has(id) || (code !== undefined && /[dmyh]/i.test(code.replace(/"[^"]*"|\[[^\]]*\]|\\./g, "")) && !/^(0|#)/.test(code))) out.add(i);
+  for (const attrs of openTags(xfs, "xf")) {
+    const idText = /numFmtId="(\d+)"/.exec(attrs)?.[1]; if (idText === undefined) continue;   // an <xf> with no numFmtId is not counted (the source's pattern did not match it either)
+    const id = +idText; const code = custom.get(id);
+    if (BUILTIN_DATE.has(id) || (code !== undefined && /[dmyh]/i.test(bareFormat(code)) && !/^(0|#)/.test(code))) out.add(i);
     i++;
   }
   return out;
@@ -78,37 +163,41 @@ export async function readXlsx(bytes: Uint8Array): Promise<string[][]> {
   const wb = await readFile(bytes, ents, "xl/workbook.xml");
   if (!wb) throw new Error("This does not look like an Excel (.xlsx) file.");
   let target = "xl/worksheets/sheet1.xml";
-  const first = /<sheet\b[^>]*r:id="([^"]+)"/.exec(wb)?.[1];
+  let first: string | undefined;
+  for (const attrs of openTags(wb, "sheet")) { const id = /r:id="([^"]+)"/.exec(attrs)?.[1]; if (id !== undefined) { first = id.slice(0, MAX_CELL); break; } }
   const rels = await readFile(bytes, ents, "xl/_rels/workbook.xml.rels");
   if (first && rels) {
-    for (const m of rels.matchAll(/<Relationship\b[^>]*>/g)) {
-      if (new RegExp(`Id="${first}"`).test(m[0])) { const t = /Target="([^"]+)"/.exec(m[0])?.[1]; if (t) target = t.startsWith("/") ? t.slice(1) : "xl/" + t.replace(/^\.\//, ""); }
+    // a plain text search for Id="..." (the source put the id into a regular expression unescaped, so an id such as (a+)+$ could make it run for ever)
+    const want = `Id="${first}"`;
+    for (const attrs of openTags(rels, "Relationship")) {
+      if (attrs.includes(want)) { const t = /Target="([^"]+)"/.exec(attrs)?.[1]; if (t) target = t.startsWith("/") ? t.slice(1) : "xl/" + t.replace(/^\.\//, ""); }
     }
   }
   const sheet = await readFile(bytes, ents, target);
   if (!sheet) throw new Error("The first sheet of the Excel file could not be found.");
   const sst: string[] = [];
   const sstXml = await readFile(bytes, ents, "xl/sharedStrings.xml");
-  if (sstXml) for (const m of sstXml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)) sst.push(textOf(m[1]!));
+  if (sstXml) for (const si of tags(sstXml, "si", false)) sst.push(textOf(si.inner!));
   const dates = dateStyles(await readFile(bytes, ents, "xl/styles.xml"));
   const rows: string[][] = [];
-  for (const rm of sheet.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
-    const rn = +(/\br="(\d+)"/.exec(rm[1]!)?.[1] ?? rows.length + 1);
+  for (const rm of tags(sheet, "row", true)) {
+    const rn = +(/\br="(\d+)"/.exec(rm.attrs)?.[1] ?? rows.length + 1);
     if (rn > MAX_ROWS + 60) throw new Error(`More than ${MAX_ROWS} rows. Please split the list.`);
     const cells: string[] = [];
-    for (const cm of (rm[2] ?? "").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-      const attrs = cm[1]!, inner = cm[2] ?? "";
+    for (const cm of tags(rm.inner ?? "", "c", true)) {
+      const attrs = cm.attrs, inner = cm.inner ?? "";
       const ref = /\br="([A-Z]+\d+)"/.exec(attrs)?.[1]; const t = /\bt="([^"]+)"/.exec(attrs)?.[1] ?? "n"; const s = /\bs="(\d+)"/.exec(attrs)?.[1];
-      const v = /<v>([\s\S]*?)<\/v>/.exec(inner)?.[1];
+      const v = valueOf(inner);
       let val = "";
       if (t === "s") val = sst[+(v ?? -1)] ?? "";
       else if (t === "inlineStr") val = textOf(inner);
       else if (t === "b") val = v === "1" ? "TRUE" : "FALSE";
       else if (t === "e") val = "";
       else if (v !== undefined) {
-        val = unesc(v);
+        val = cut(unesc(v));
         if (t === "n" && s !== undefined && dates.has(+s) && /^\d+(\.\d+)?$/.test(val)) val = serialToIso(parseFloat(val));
       }
+      val = cut(val);
       const ci = ref ? colIndex(ref) : cells.length;
       if (ci > 60) continue;
       while (cells.length < ci) cells.push("");

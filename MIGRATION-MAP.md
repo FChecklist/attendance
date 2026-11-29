@@ -81,3 +81,14 @@ From an **uploaded sheet** (`src/vendor/importer.ts`, as `uploadRoster` reads it
 ## 5. Not done in this slice
 
 Snapshot intake is A5 and sign-in with the routes of this slice is A6 (see CHANGELOG); the session and mark routes and `error-messages.ts` came in A7, and the upload list (a list with `source = 'upload'`, one `att_snapshots` row of `seq` 1 and no fingerprint) in A8 (src/roster.ts). `HttpError` is the existing `src/errors.ts`. Nothing is applied to any remote database; `bun:sqlite` stands in for D1 in the tests.
+
+## 6. Local patches to vendored files (A8 fix round 1)
+
+Four vendored files are NOT byte for byte the source any more. The reason is the audit's B1 and B2: the source's patterns and cleaners took time that grows with the square of the input, so a 2 KB sheet or a 3 MB paste could hold a Worker for minutes to hours. Patching the files (not wrapping them) was the only way: the slow patterns are inside them. `VENDOR.lock` holds the new hash of each and its reason (`changed`), still beside the source's own hash (`sourceSha256`, unchanged); `check:vendor` still fails on any other edit; every changed place is marked `LOCAL PATCH` in the file; and a re-vendor must re-apply them (`scripts/write-vendor-lock.ts` carries the same notes). The patches go back to Voter List too (its reader has the same fault); until then this repo differs from it in these places only.
+
+| File | What is different from the source | Behaviour for a normal sheet |
+|---|---|---|
+| `csv.ts` | `MAX_CELL = 200`; `parseDelimited` keeps at most 200 characters of a cell, dropping the rest while it reads it | same; only a cell longer than 200 characters is shorter |
+| `text.ts` | `cleanName` and `cleanEmail`: leading and trailing runs taken off by loops (the patterns `^[...]+\|[...]+$` and `[.,;:]+$` were quadratic); `cleanEmail` checks the length before the e-mail pattern | same result (compared with the source's patterns on 4,000 random strings) |
+| `xlsx.ts` | tags found by forward `indexOf` scans (`tags`, `openTags`, `region`, `textOf`, `valueOf`); number-format codes cleaned by `bareFormat`; the sheet id compared as text, not as a `RegExp`; each cell cut to `MAX_CELL`; the template writer is untouched | same rows, or the same message (compared with the source's reader, `test/stress/xlsx-reference.ts`, on 900 sheets) |
+| `importer.ts` | heading brackets dropped in one pass; per-flat grouping without copying the group for every row; `normalizeRows` and `parseUpload` also return `badAttend` (every sheet row whose "Allowed to attend" cannot be read), which `uploadRoster` uses to refuse the upload | same rows and problems; one more field |

@@ -19,7 +19,7 @@ import { noControls } from "./attendance";
 import { signupOpen } from "./mode";
 import { isListedOrganizer, rateLimit } from "./auth";
 import { uid, type D1Stmt, type Env } from "./db";
-import { COUNTRY_TZ, ERR, ROSTER_WHY, UPLOAD_ERRORS, badCountry } from "./error-messages";
+import { COUNTRY_TZ, ERR, ROSTER_WHY, UPLOAD_ERRORS, attendRefused, badCountry } from "./error-messages";
 import { HttpError } from "./errors";
 import { addressOf, personKey } from "./person";
 import { noContactDetails } from "./time";
@@ -53,7 +53,8 @@ const aText = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const cleanText = (s: string) => squeeze(noControls(s).replace(/[‪-‮⁦-⁩]/g, ""));
 
 /** The unit rule of the source: no phone number or e-mail ID, at most 40 characters, letters, digits and a few signs, and not a sentence. */
-const goodUnit = (u: string) => !(looksPrivate(u) || u.length > 40 || !/^[A-Za-z0-9][A-Za-z0-9 \-\/.,#()]*$/.test(u) || (u.match(/[A-Za-z]{3,}/g) ?? []).length > 2);
+// the length is tested FIRST (audit fix): `looksPrivate` runs several patterns, which must only ever see 40 characters
+export const goodUnit = (u: string) => !(u.length > 40 || looksPrivate(u) || !/^[A-Za-z0-9][A-Za-z0-9 \-\/.,#()]*$/.test(u) || (u.match(/[A-Za-z]{3,}/g) ?? []).length > 2);
 
 interface Add { unit: string; unitKey: string; name: string; mobile: string; email: string; canAttend: boolean }
 
@@ -86,7 +87,7 @@ export async function uploadRoster(env: Env, now: number, emailIn: string, input
 
   let parsed;
   try {
-    const norm = b64 ? b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : "";
+    const norm = b64 ? stripPadding(b64.replace(/\+/g, "-").replace(/\//g, "_")) : "";
     parsed = await parseUpload({ format, ...(text !== undefined ? { text } : {}), ...(norm ? { bytes: fromB64url(norm) } : {}) }, { country, ruleCode: 1 });
   } catch (e) { // only the sheet reader's own messages (they have Hindi lines) reach the person; a fault inside the reader or the decoder is "That file could not be read."
     throw plain(String((e as Error)?.message ?? ""));
@@ -114,6 +115,9 @@ export async function uploadRoster(env: Env, now: number, emailIn: string, input
     sample: add.slice(0, 5).map((a) => ({ unit: a.unit, name: maskName(a.name), email: maskEmail(a.email) })),
   };
   if (input.dryRun === true) return { dryRun: true as const, ...report };
+  // a restriction must not fail open: a value in "Allowed to attend" the reader cannot read would be taken as Yes, so the real upload does not go ahead until it is corrected
+  // (the preview above still shows every problem; `badAttend` holds ALL the rows, while `problems` holds only the first 200 of every kind)
+  if (parsed.badAttend.length) throw new HttpError(400, attendRefused(parsed.badAttend), "bad_attend");
   if (!add.length) throw new HttpError(409, ERR.nothingNew, "nothing_new");
   if (add.length > MAX_PEOPLE) throw new HttpError(400, ERR.tooMany, "too_many");
   const own = await env.DB.prepare("SELECT COUNT(*) AS n FROM memberships WHERE email = ? AND status = 'active' AND role = 'organizer'").bind(email).first<{ n: number }>();
@@ -147,3 +151,5 @@ export async function myRosters(env: Env, email: string) {
     .bind(who).all<{ id: string; name: string; verify_slug: string; role: string }>();
   return { lists: rs.results.map((x) => ({ id: x.id, name: x.name, role: x.role, link: `/attend/${x.verify_slug}` })) };
 }
+/** The "=" padding taken off the end of a base64 text, in one pass (audit fix: `/=+$/` took time that grows with the square of a long run of "=": 10 MB of them would have run for hours). */
+export const stripPadding = (s: string): string => { let e = s.length; while (e > 0 && s.charCodeAt(e - 1) === 61) e--; return s.slice(0, e); };

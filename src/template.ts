@@ -1,5 +1,5 @@
 // A8: the blank sheet an Organizer fills in to make an upload list (GET /api/attendance/template.xlsx and .csv). Attendance's own file, not vendored.
-// The source (voter-list src/xlsx.ts `buildTemplateXlsx`, still in src/vendor/xlsx.ts and byte for byte the source) had eleven headings, six of which Attendance never reads
+// The source (voter-list src/xlsx.ts `buildTemplateXlsx`, still in src/vendor/xlsx.ts, untouched by the A8 fix round 1 patch, which changed only the reader) had eleven headings, six of which Attendance never reads
 // (Capacity, Authorized to vote, Weight, Allowed to vote, Dues paid on, Reason). A template that asks for a column nothing reads is a false promise, so this one has only the headings
 // `uploadRoster` (src/roster.ts) uses: the ID, the name, the mobile number, the e-mail ID and "Allowed to attend". The vendored reader still maps an older template's other columns
 // (it accepts them and `uploadRoster` ignores them), so a sheet made from the old template still uploads.

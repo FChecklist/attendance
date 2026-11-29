@@ -39,10 +39,19 @@ export function unitDisplay(s: string): string {
   return t.length <= 12 ? t.toUpperCase() : t;
 }
 
+/** LOCAL PATCH (A8 fix round 1, audit B2): the source trimmed with `/^[...]+|[...]+$/g`, whose trailing half takes time that grows with the SQUARE of a long run of those characters
+ *  (a 3 MB cell of dots took hours). This takes off the same characters from each end in one pass each, so the result is the same and the time is linear. White space counts as in `\s`. */
+const NAME_LEAD = ".,;:'\"-_*#", NAME_TRAIL = ",;:'\"-_*#";
+function trimRuns(t: string, lead: string, trail: string): string {
+  let a = 0, b = t.length;
+  while (a < b && (lead.includes(t[a]!) || /\s/.test(t[a]!))) a++;
+  while (b > a && (trail.includes(t[b - 1]!) || /\s/.test(t[b - 1]!))) b--;
+  return t.slice(a, b);
+}
 const SMALL = new Set(["of", "de", "da", "di", "bin", "bint", "al", "van", "von"]);
 /** Title case ONLY when the whole name is upper case or lower case (shouted or lazily typed); a mixed-case name is left alone. */
 export function cleanName(s: string): { value: string; mended: boolean } {
-  const t = squeeze(s).replace(/^[\s.,;:'"\-_*#]+|[\s,;:'"\-_*#]+$/g, "");
+  const t = trimRuns(squeeze(s), NAME_LEAD, NAME_TRAIL);
   const letters = t.replace(/[^A-Za-z]/g, "");
   if (letters.length >= 3 && !/[^\x00-\x7F]/.test(t) && (letters === letters.toUpperCase() || letters === letters.toLowerCase())) {
     const v = t.toLowerCase().replace(/(^|[\s'\-.])([a-z])/g, (_m, a: string, b: string) => a + b.toUpperCase());
@@ -76,8 +85,11 @@ export function cleanEmail(s: string): Cleaned<string> {
   const raw = squeeze(s);
   if (!raw) return { value: "", ok: false, mended: false, problem: "missing" };
   if ((raw.match(/@/g) ?? []).length > 1) return { value: raw, ok: false, mended: false, problem: "two e-mail IDs in one box" };
-  const v = raw.replace(/^mailto:/i, "").replace(/^<|>$/g, "").replace(/[.,;:]+$/g, "").toLowerCase();
-  const ok = EMAIL_RE.test(v) && v.length <= 120 && !v.includes("..") && !v.startsWith(".");
+  // LOCAL PATCH (A8 fix round 1, audit B2): the trailing `[.,;:]+$` was a loop over the whole text for every dot of a long run (quadratic); now one pass. The length is checked before the pattern runs.
+  let v = raw.replace(/^mailto:/i, "").replace(/^<|>$/g, "");
+  let end = v.length; while (end > 0 && ".,;:".includes(v[end - 1]!)) end--;
+  v = v.slice(0, end).toLowerCase();
+  const ok = v.length <= 120 && EMAIL_RE.test(v) && !v.includes("..") && !v.startsWith(".");
   return { value: ok ? v : raw, ok, mended: ok && v !== raw, problem: ok ? undefined : "does not look like an e-mail ID" };
 }
 

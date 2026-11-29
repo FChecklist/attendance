@@ -273,7 +273,7 @@ describe("5. hostile files are refused plainly, and what is read is only text", 
     expect((await post(h, jar, zipStored([{ name: "x.txt", data: te.encode("hi") }]))).json.error).toBe("This does not look like an Excel (.xlsx) file.");
   });
 
-  test("broken, huge or hostile XML never makes a 500, a hang or a stored row: unterminated tags, a million empty rows, deep nesting, an entity bomb, a DOCTYPE", async () => {
+  test("broken or hostile XML, one case each, never makes a 500 or a stored row and is answered within 5 s: a single unterminated tag, 200,000 empty rows, deep nesting, an entity bomb, a DOCTYPE (the worst cases at full size, many unterminated tags and long punctuation runs, are in test/sheet-stress.test.ts: one case each here proves nothing about time that grows with the square)", async () => {
     const h = await makeHarness(); const jar = await h.staff("solo@sample.example");
     const wrap = (sheet: string) => deflateZip([WB, { name: "xl/worksheets/sheet1.xml", data: te.encode(sheet) }]);
     const sheets: Array<[string, string]> = [
@@ -288,7 +288,7 @@ describe("5. hostile files are refused plainly, and what is read is only text", 
     ];
     for (const [name, sheet] of sheets) {
       const t0 = Date.now(); const r = await post(h, jar, wrap(sheet));
-      expect(Date.now() - t0, name).toBeLessThan(5000);   // no hang
+      expect(Date.now() - t0, name).toBeLessThan(5000);   // one case each, small: the time at full size and with many tags is test/sheet-stress.test.ts
       expect(r.status, name).not.toBe(500); expect([200, 400], name).toContain(r.status);
       if (r.status === 400) plainOnly(r);
       expect(r.text, name).not.toMatch(/etc\/passwd|root:|lolz|aaaaaaaaaa/);   // nothing of the entity is echoed
@@ -517,15 +517,61 @@ describe("8. the rate limit, the audit lines, no mail, and an erased list", () =
     expect((await h.call("POST", `/api/lists/${sid}/attendance/sessions`, { title: "Nope", startsAt: "2026-12-05T18:00", mode: "online" }, co)).status).toBe(403);
   });
 
-  test("a person the sheet says may not attend is on the list but is not counted and cannot be marked; an unreadable value is shown in the preview", async () => {
+  test("a person the sheet says may not attend is on the list but is not counted and cannot be marked; an unreadable value is shown in the preview and REFUSES the real upload (audit fix, next test)", async () => {
     const h = await makeHarness(); const jar = await h.staff("solo@sample.example");
     const text = "Flat / House / Member ID,Name,E-mail,Allowed to attend\nA-1,Asha Sample,asha@sample.example,Yes\nA-2,Bharat Sample,bharat@sample.example,No\nA-3,Chitra Sample,chitra@sample.example,\nA-4,Dev Sample,dev@sample.example,maybe\n";
     const pre = await upload(h, jar, { text, dryRun: true }); expect(pre.json).toMatchObject({ willAdd: 4, cannotAttend: 1 }); expect(pre.json.problems.map((p: any) => p.message)).toContain("Allowed to attend should be Yes or No.");
-    const r = await upload(h, jar, { text }); const sid = r.json.list.id as string;
+    expect((await upload(h, jar, { text })).status).toBe(400); expect(count(h, "att_lists")).toBe(0);
+    const r = await upload(h, jar, { text: text.replace("maybe", "Yes") }); const sid = r.json.list.id as string;
     const aid = (await h.call("POST", `/api/lists/${sid}/attendance/sessions`, { title: "Spring meeting", startsAt: "2026-12-05T18:00", mode: "in_person" }, jar)).json.session.id as string;
     expect((await h.call("GET", `/api/lists/${sid}/attendance/sessions/${aid}`, undefined, jar)).json.session.counts).toEqual({ eligible: 3, present: 0 });   // Bharat is not counted
     const bharat = (h.raw.query("SELECT person_key FROM att_people WHERE unit = 'A-2'").get() as { person_key: string }).person_key;
     const mark = await h.call("POST", `/api/lists/${sid}/attendance/sessions/${aid}/mark`, { voterId: bharat }, jar); expect(mark.status).toBe(404); expect(mark.json.code).toBe("not_on_list");
+  });
+
+  test("a value in 'Allowed to attend' the reader cannot read refuses the REAL upload with a plain message naming the rows; the preview still shows them; nothing is written; a restriction never fails open (audit fix)", async () => {
+    const h = await makeHarness(); const jar = await h.staff("solo@sample.example");
+    const text = "Flat / House / Member ID,Name,E-mail,Allowed to attend\nA-1,Asha Sample,asha@sample.example,Yes\nA-2,Bharat Sample,bharat@sample.example,not allowed\nA-3,Chitra Sample,chitra@sample.example,No\nA-4,Dev Sample,dev@sample.example,Nope\nA-5,Esha Sample,esha@sample.example,N/A\n";
+    const pre = await upload(h, jar, { text, dryRun: true }); expect(pre.status).toBe(200);
+    expect(pre.json.problems.filter((p: any) => p.field === "attend").map((p: any) => p.row)).toEqual([3, 5, 6]);   // the preview still lists them (sheet rows 3, 5 and 6: the heading is row 1)
+    const r = await upload(h, jar, { text }); expect(r.status).toBe(400); expect(r.json.code).toBe("bad_attend");
+    expect(r.json.error).toContain("Allowed to attend"); expect(r.json.error).toContain("3, 5, 6"); expect(r.json.error).not.toContain("sample.example"); expect(r.json.error).not.toContain("Bharat");
+    expect(count(h, "att_lists")).toBe(0); expect(count(h, "att_people")).toBe(0); expect(count(h, "audit_entries")).toBe(0);
+    // the same through an Excel file
+    const x = await upload(h, jar, { format: "xlsx", base64: b64(xlsxOf([["Flat / House / Member ID", "Name", "E-mail", "Allowed to attend"], ["A-1", "Asha Sample", "asha@sample.example", "maybe"]])) });
+    expect(x.status).toBe(400); expect(x.json.code).toBe("bad_attend"); expect(x.json.error).toContain("Row 2 holds");
+    // corrected: Yes, No and blank are all fine
+    const ok = await upload(h, jar, { text: text.replace("not allowed", "Yes").replace("Nope", "").replace("N/A", "no") }); expect(ok.status).toBe(201); expect(ok.json).toMatchObject({ added: 5, cannotAttend: 2 });
+  });
+
+  test("an unreadable 'Allowed to attend' value is refused even when more than 200 other problems come first (the problem list is capped, the refusal is not), and a long list of rows is named in short", async () => {
+    const h = await makeHarness(); const jar = await h.staff("solo@sample.example");
+    const HEAD5 = "Flat / House / Member ID,Name,E-mail,Allowed to attend,Authorized to vote\n";
+    const all = Array.from({ length: 300 }, (_, i) => `B-${i},Person ${i},p${i}@sample.example,sure,Yes`);   // 300 rows, every one unreadable
+    const r = await upload(h, jar, { text: HEAD5 + all.join("\n") + "\nZ-9,Zed Sample,zed@sample.example,Yes,Yes\n" }); expect(r.status).toBe(400); expect(r.json.code).toBe("bad_attend");
+    expect(r.json.error.length).toBeLessThan(400); expect(r.json.error).toContain("and 290 more"); expect(count(h, "att_lists")).toBe(0);
+    // 250 rows with an unreadable 'Authorized to vote' fill the problem list (it holds 200) first; the one unreadable attend value comes last: still refused
+    const lead = Array.from({ length: 250 }, (_, i) => `C-${i},Person ${i},c${i}@sample.example,Yes,perhaps`).join("\n");
+    const r2 = await upload(h, jar, { text: HEAD5 + lead + "\nZ-9,Zed Sample,zed@sample.example,maybe,Yes\n" });
+    expect(r2.status).toBe(400); expect(r2.json.code).toBe("bad_attend"); expect(r2.json.error).toContain("252");
+  });
+
+  test("the mobile number is kept only if it is at most 20 characters of digits and + ( ) - and spaces: 20 kept, 21 left blank, letters left blank (the 20 is the bound; the mutation {1,20} to {0,2000} must fail here)", async () => {
+    const h = await makeHarness(); const jar = await h.staff("solo@sample.example");
+    const d20 = "1".repeat(20), d21 = "1".repeat(21), spaced = "+44 (0) 20 7946 0958";   // 20 characters
+    const text = csvOf(`A-1,Asha Sample,${d20},a1@sample.example`, `A-2,Bharat Sample,${d21},a2@sample.example`, `A-3,Chitra Sample,${"9".repeat(2000)},a3@sample.example`, `A-4,Dev Sample,${spaced},a4@sample.example`, "A-5,Esha Sample,98765x43210,a5@sample.example", `A-6,Fay Sample,${"1 ".repeat(11)},a6@sample.example`);
+    const r = await upload(h, jar, { text }); expect(r.status).toBe(201);
+    const m = Object.fromEntries((h.raw.query("SELECT unit, mobile FROM att_people").all() as { unit: string; mobile: string }[]).map((x) => [x.unit, x.mobile]));
+    expect(spaced.length).toBe(20); expect(m["A-1"]).toBe(d20); expect(m["A-2"]).toBe(""); expect(m["A-3"]).toBe(""); expect(m["A-4"]).toBe(spaced); expect(m["A-5"]).toBe(""); expect(m["A-6"]).toBe("");   // A-6 is 22 characters
+    for (const v of Object.values(m)) { expect(v.length).toBeLessThanOrEqual(20); expect(v).toMatch(/^[0-9+() -]*$/); }
+  });
+
+  test("a cell is cut to 200 characters before anything reads it; a row whose name, flat or e-mail ID is that long is still left out for the same reason as before (what a normal sheet gets does not change)", async () => {
+    const h = await makeHarness(); const jar = await h.staff("solo@sample.example");
+    const text = csvOf(`A-1,${"N".repeat(5000)},9000000201,a1@sample.example`, `${"F".repeat(5000)},Bharat Sample,9000000202,a2@sample.example`, `A-3,Chitra Sample,9000000203,${"c".repeat(5000)}@sample.example`, "A-4,Dev Sample,9000000204,dev@sample.example");
+    const r = await upload(h, jar, { text }); expect(r.status).toBe(201);
+    expect(r.json).toMatchObject({ added: 1, skipped: { noName: 1, badUnit: 1, noEmail: 1 } });
+    expect(r.json.problems.map((p: any) => p.message).sort()).toEqual(["The ID is too long (40 characters at most).", "The name is too long (120 characters at most)."]);
   });
 });
 

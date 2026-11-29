@@ -4,6 +4,9 @@
 
 export const MAX_TEXT_BYTES = 3_000_000;
 export const MAX_ROWS = 6000;
+/** LOCAL PATCH (A8 fix round 1, audit B2): the most characters of one cell that are kept. The rest is dropped while the cell is read, BEFORE anything cleans it, so no cleaner ever sees more.
+ *  Every value this service keeps is far shorter (ID 40, name 120, e-mail 120, mobile 20); a longer one is still refused for being too long, because the cut leaves it above its limit. */
+export const MAX_CELL = 200;
 
 export function sniffDelimiter(text: string): string {
   const head = text.slice(0, 4000).split(/\r?\n/).filter((l) => l.trim()).slice(0, 5);
@@ -28,14 +31,14 @@ export function parseDelimited(input: string, delimiter?: string): string[][] {
   while (i < text.length) {
     const c = text[i]!;
     if (q) {
-      if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i += 2; continue; } q = false; i++; continue; }
-      cell += c; i++; continue;
+      if (c === '"') { if (text[i + 1] === '"') { if (cell.length < MAX_CELL) cell += '"'; i += 2; continue; } q = false; i++; continue; }
+      if (cell.length < MAX_CELL) cell += c; i++; continue;
     }
     if (c === '"' && cell === "") { q = true; i++; continue; }
     if (c === d) { row.push(cell); cell = ""; i++; continue; }
     if (c === "\r") { if (text[i + 1] === "\n") i++; endRow(); i++; continue; }
     if (c === "\n") { endRow(); i++; continue; }
-    cell += c; i++;
+    if (cell.length < MAX_CELL) cell += c; i++;
   }
   if (q) throw new Error("A quotation mark was opened and never closed. Please check the file.");
   if (cell !== "" || row.length) endRow();

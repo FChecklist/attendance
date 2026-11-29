@@ -224,11 +224,20 @@ describe("4. Hindi for the texts the server builds (the part that reads a sheet)
     const h = await makeHarness(); const jar = await h.staff("solo@sample.example");
     const post = (b: object) => h.call("POST", "/api/attendance/rosters", { title: "List", format: "xlsx", dryRun: true, ...b }, jar);
     const te = new TextEncoder();
-    const crafted = zipStored([ // a workbook whose sheet id is not a valid pattern: the reader used to answer with the engine's own English words
+    // changed (A8 fix round 1): the source's crafted workbook (a sheet id of "((", which the source's reader put into a regular expression and so made the ENGINE answer in its own English words) no longer makes a fault:
+    // the reader now compares the id as plain text, finds no such sheet and says so in its own words, which are in the list (checked below). The fault that remains possible is a character reference that is no character:
+    // "&#x110000;" in a cell makes the engine refuse it, and that must still show only "That file could not be read."
+    const faulty = zipStored([
+      { name: "xl/workbook.xml", data: te.encode('<workbook><sheets><sheet name="S" r:id="rId1"/></sheets></workbook>') },
+      { name: "xl/_rels/workbook.xml.rels", data: te.encode('<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>') },
+      { name: "xl/worksheets/sheet1.xml", data: te.encode('<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>&#x110000;</t></is></c></row></sheetData></worksheet>') },
+    ]);
+    const oldCrafted = zipStored([ // the source's own crafted workbook
       { name: "xl/workbook.xml", data: te.encode('<workbook><sheets><sheet name="S" r:id="(("/></sheets></workbook>') },
       { name: "xl/_rels/workbook.xml.rels", data: te.encode('<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>') },
     ]);
-    for (const base64 of ["@@@@", Buffer.from(crafted).toString("base64")]) { const r = await post({ base64 }); expect(r.status, base64.slice(0, 8)).toBe(400); expect(r.json.code).toBe("bad_file"); expect(r.json.error).toBe(EM.ERR.badFile); }
+    const noSheet = await post({ base64: Buffer.from(oldCrafted).toString("base64") }); expect(noSheet.status).toBe(400); expect(noSheet.json.error).toBe("The first sheet of the Excel file could not be found."); expect(EM.UPLOAD_ERRORS).toContain(noSheet.json.error);
+    for (const base64 of ["@@@@", Buffer.from(faulty).toString("base64")]) { const r = await post({ base64 }); expect(r.status, base64.slice(0, 8)).toBe(400); expect(r.json.code).toBe("bad_file"); expect(r.json.error).toBe(EM.ERR.badFile); }
     const own = await post({ base64: "AAAA" }); expect(own.json.error).toBe("This does not look like an Excel (.xlsx) file."); expect(EM.UPLOAD_ERRORS).toContain(own.json.error);
     // the two size messages A8 adds in front of the reader are in the same list, so they are shown as they are written (and have a Hindi line to write in A10)
     expect(EM.UPLOAD_ERRORS).toContain("This Excel file is larger than 8 MB. Please split the list."); expect(EM.UPLOAD_ERRORS).toContain("This file is larger than 3 MB. Please split the list.");

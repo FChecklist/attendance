@@ -23,7 +23,17 @@ const ALIASES: Record<Field, string[]> = {
 const LOOKUP = new Map<string, Field>();
 for (const [f, as] of Object.entries(ALIASES) as [Field, string[]][]) for (const a of as) LOOKUP.set(a, f);
 
-const norm = (h: string) => squeeze(h).toLowerCase().replace(/\(.*?\)/g, "").replace(/[^a-z0-9]/g, "");
+/** LOCAL PATCH (A8 fix round 1, audit B2): the source dropped "(...)" with `/\(.*?\)/g`, which rescans to the end of the text for every "(" that has no ")" (quadratic in a long run of "("). Same result, one pass. */
+const dropBrackets = (s: string): string => {
+  let out = "", i = 0;
+  for (;;) {
+    const o = s.indexOf("(", i); if (o < 0) break;
+    const c = s.indexOf(")", o + 1); if (c < 0) break;
+    out += s.slice(i, o); i = c + 1;
+  }
+  return out + s.slice(i);
+};
+const norm = (h: string) => dropBrackets(squeeze(h).toLowerCase()).replace(/[^a-z0-9]/g, "");
 
 export interface HeaderMap { headerIndex: number; map: Partial<Record<Field, number>>; unknown: string[] }
 /** Find the heading row among the first 12 rows (a template has a title and instructions above it) and map its columns. */
@@ -55,6 +65,8 @@ export interface ParsedImport {
   unknownColumns: string[];
   mends: Mend[];
   problems: ImportProblem[];
+  /** LOCAL PATCH (A8 fix round 1): the sheet rows whose "Allowed to attend" the reader could not read (ALL of them: `problems` holds 200 at most). The upload refuses while there is one. */
+  badAttend: number[];
 }
 
 export async function readTable(input: { format: "csv" | "xlsx" | "paste"; text?: string; bytes?: Uint8Array }): Promise<string[][]> {
@@ -85,9 +97,9 @@ export function toRawRows(table: string[][], hm: HeaderMap): RawRow[] {
 export interface NormalizeOptions { country: string; ruleCode: number }
 const MAX_UNIT = 40, MAX_NAME = 120;
 
-export function normalizeRows(raw: RawRow[], hm: HeaderMap, opt: NormalizeOptions): { rows: NewRow[]; mends: Mend[]; problems: ImportProblem[] } {
+export function normalizeRows(raw: RawRow[], hm: HeaderMap, opt: NormalizeOptions): { rows: NewRow[]; mends: Mend[]; problems: ImportProblem[]; badAttend: number[] } {
   const counts: Record<string, number> = {}; const bump = (k: string) => { counts[k] = (counts[k] ?? 0) + 1; };
-  const problems: ImportProblem[] = [];
+  const problems: ImportProblem[] = []; const badAttend: number[] = [];
   const prob = (row: number, field: Field, message: string) => { if (problems.length < 200) problems.push({ row, field, message }); };
   const rows: NewRow[] = raw.map((r, i) => {
     const unit0 = squeeze(r.unit); const unit = unitDisplay(r.unit);
@@ -105,7 +117,7 @@ export function normalizeRows(raw: RawRow[], hm: HeaderMap, opt: NormalizeOption
     let isVoter: boolean | null = null; const v = parseYesNo(r.voter);
     if (v === undefined) prob(r.sourceRow, "voter", `Authorized to vote says "${squeeze(r.voter).slice(0, 20)}". Please write Yes or leave it blank.`); else isVoter = v;
     let canAttend = true, canVote = true; const a = parseYesNo(r.attend), c = parseYesNo(r.vote);
-    if (a === undefined) prob(r.sourceRow, "attend", "Allowed to attend should be Yes or No."); else if (a !== null) canAttend = a;
+    if (a === undefined) { prob(r.sourceRow, "attend", "Allowed to attend should be Yes or No."); badAttend.push(r.sourceRow); } else if (a !== null) canAttend = a;
     if (c === undefined) prob(r.sourceRow, "vote", "Allowed to vote should be Yes or No."); else if (c !== null) canVote = c;
     return { rowNo: i + 1, unit, unitKey: unitKey(unit), name: nm.value, capacity: capacity ?? null, mobile: mob.value, email: em.value, isVoter, canAttend, canVote, sourceRow: r.sourceRow };
   });
@@ -119,7 +131,7 @@ export function normalizeRows(raw: RawRow[], hm: HeaderMap, opt: NormalizeOption
 
   // per unit: the voter
   const byUnit = new Map<string, NewRow[]>();
-  for (const r of rows) if (r.unitKey) byUnit.set(r.unitKey, [...(byUnit.get(r.unitKey) ?? []), r]);
+  for (const r of rows) if (r.unitKey) { const g = byUnit.get(r.unitKey); if (g) g.push(r); else byUnit.set(r.unitKey, [r]); }   // LOCAL PATCH: was a copy of the whole group for every row (quadratic for 6,000 rows of one flat)
   for (const rs of byUnit.values()) {
     if (rs.length === 1) { if (rs[0]!.isVoter === null) { rs[0]!.isVoter = true; autoMarked.add(rs[0]!); bump("voter_single"); } continue; }
     // the people the sheet leaves unmarked stay undecided (the Organizer chooses); nobody is turned down without a reason
@@ -134,7 +146,7 @@ export function normalizeRows(raw: RawRow[], hm: HeaderMap, opt: NormalizeOption
     voter_single: "flats with one person: that person marked as authorized to vote (the Organizer's upload; the Organizer decides this)",
   };
   const mends: Mend[] = Object.entries(counts).map(([kind, count]) => ({ kind, label: label[kind] ?? kind, count })).sort((a, b) => b.count - a.count);
-  return { rows, mends, problems };
+  return { rows, mends, problems, badAttend };
 }
 
 export async function parseUpload(input: { format: "csv" | "xlsx" | "paste"; text?: string; bytes?: Uint8Array }, opt: NormalizeOptions): Promise<ParsedImport> {
@@ -143,8 +155,8 @@ export async function parseUpload(input: { format: "csv" | "xlsx" | "paste"; tex
   const raw = toRawRows(table, hm);
   if (!raw.length) throw new Error("The heading row was found but there are no people below it.");
   if (raw.length > 6000) throw new Error("More than 6000 rows. Please split the list.");
-  const { rows, mends, problems } = normalizeRows(raw, hm, opt);
+  const { rows, mends, problems, badAttend } = normalizeRows(raw, hm, opt);
   const mapped = Object.keys(hm.map) as Field[];
   const missingColumns = (["unit", "name", "mobile", "email"] as Field[]).filter((f) => hm.map[f] === undefined);
-  return { format: input.format, rowsRead: raw.length, rows, mapped, missingColumns, unknownColumns: hm.unknown, mends, problems };
+  return { format: input.format, rowsRead: raw.length, rows, mapped, missingColumns, unknownColumns: hm.unknown, mends, problems, badAttend };
 }
