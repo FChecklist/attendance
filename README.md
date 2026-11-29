@@ -2,7 +2,7 @@
 
 Townhall Records: attendance product (separate repo).
 
-## AT-2: quorum service (version 0.5.0, not released)
+## AT-2: quorum service (not released; this package is version 0.6.0)
 
 A small, pure TypeScript library that works out whether a meeting or election has **quorum**. It reads an eligibility snapshot (version 1 or 2), the list of people who are present, and the quorum values you give it, and returns the answer **together with its working**, as a canonical record with a hash that can be written in a log.
 
@@ -89,7 +89,58 @@ Line A is the older attendance quorum code. This library differs from it, on pur
 - No signature or fingerprint check (above), and no check that `weightBasis` agrees with your `basis` (the snapshot's `weightBasis` is still null).
 - Arrears are not used (`canVote` is taken as final).
 - No notice checking, no majority or ballot counting, no reading of rule packs.
-- No release: version 0.5.0 has a blank release date in `version.json`.
+- No release: the release date in `version.json` is blank.
+
+## AT-3: proxy-aware check-in (version 0.6.0, not released)
+
+A second pure library in the same package. A holder checks in **once** for themself and for each valid proxy, and each person is counted with their own weight. It does not know any law and keeps no limit of its own: **who may be checked in for whom comes from the voter list's proxy register** (snapshot version 2, `proxiesFor`, for the one named meeting event). A proxy that has expired or been revoked is simply absent from the file, so it is never offered. Same warnings as above: research tool, not legal advice; you verify the snapshot signature (`verifiedByCaller`).
+
+```ts
+import { offerCheckIn, confirmCheckIn, presentFromRows, computeQuorum } from "./src/index";
+
+const ctx = { snapshot: { data: snapshotJson, verifiedByCaller: true }, eventId: "ev-2026-agm", holder: "ana@example.com", rows: storedRows };
+
+// Step 1: what can be offered (nothing is recorded, nothing is preselected)
+const o = offerCheckIn(ctx);   // o.offer.self, o.offer.proxies[], o.offer.notOffered[] (each with a plain reason)
+
+// Step 2: the holder confirms an explicit list and says how they are attending
+const r = confirmCheckIn({ ...ctx, mode: "in_person", confirm: { self: true, proxies: ["ben@example.com"] } });
+// r.ok: r.newRows (append these), r.alreadyRecorded, r.instructions, r.messages
+// r.ok === false: kind "question" (something is missing) or "refused" (something is wrong; nothing was recorded)
+
+// Quorum: the effective rows become the `present` list computeQuorum takes
+const p = presentFromRows({ snapshot: ctx.snapshot, eventId: ctx.eventId, rows: allRows });
+const q = computeQuorum({ snapshot: ctx.snapshot, present: p.present, params, expectedProxyEvent: ctx.eventId });
+```
+
+### Rows
+
+`{ eventId, emailId, mode, viaProxy, heldBy, unit, weightMilli }`. A holder's own row has `viaProxy: false` and `heldBy: null`; a proxy row is for the principal, with `viaProxy: true`, `heldBy` the holder and `mode` the holder's mode (`in_person` or `remote`). Rows are **append-only**: this library never deletes or edits one, it only returns new rows and instructions. Suggested unique keys for your storage: one own row per (`eventId`, `emailId`, `mode`), and one proxy row per (`eventId`, `emailId`, `heldBy`).
+
+### What the rules are
+
+- **The meeting event id is required** (missing is a question). A version 2 file made for another meeting is refused, and so is a recorded row of another meeting.
+- **Step 1** offers the holder's own check-in (if the list says they may attend) and each proxy in their `proxiesFor` that is not blocked. Not offered, each with a plain reason: the holder may not attend; the principal is not on the list, has no vote, or is present **in person**; someone else is already checked in for them; a proxy to oneself. A principal who checked in **remotely** does not block the proxy (only in person wins); the offer says so.
+- **Step 2** takes `confirm: { self, proxies }`, both required. Nothing is preselected and nothing is added that was not confirmed. If any confirmed entry was not offered, the **whole** check-in is refused and nothing is recorded. Checking in for others needs the holder to be checked in too (now, or already). Addresses are compared trimmed and lower-case; repeated ones count once.
+- **Idempotent.** A repeat adds no second row (`alreadyRecorded`). Remote first and then in person adds one in-person row (in person wins). Two holders cannot both record the same principal: the second is not offered, and stored rows that hold two are refused.
+- **A principal who is present in person wins.** If they check in after their proxy was recorded, you get their new own row and two instructions: `proxy_row_superseded` (keep the row, treat it as set aside) and `revoke_proxy_in_voter_list` (revoke that proxy in the voter list). The library only returns them; it changes nothing. Repeating the check-in adds no row but repeats the instructions, because the superseded row stays on record (append-only); stop acting on them once you have revoked the proxy. A principal who arrives **remotely** is recorded but their proxy row is not set aside.
+- **A holder with no vote** may attend and may hold proxies: their own row has weight 0. **A holder who may not attend** is offered nothing. **A version 1 file** has no proxies: only the person themself is offered, with a note.
+- **A proxy that is not on the voter list any more** (revoked or expired, so absent from a newer file) no longer stands: its row is kept but listed under `ended`, and another holder may then be offered that principal.
+- **Tampered input is refused**: rows with a changed weight or unit, unknown or missing fields, a person not on the list, a bad holder link, two holders for one person, or a list that fails the file checks.
+
+### Using it with quorum
+
+`effectiveRows` returns the rows that stand (`effective`), the proxy rows set aside (`superseded`) and the ended ones (`ended`). `presentFromRows` turns them into the `present` list that `computeQuorum` takes: one entry per person who checked in themself, in person over remote. Principals are **not** listed: `computeQuorum` reads proxies from the same voter list and counts them for a present holder according to **your** parameters (proxies, remote, cap, least number of persons). The tests check that the two libraries agree for every combination of proxies, remote, basis and cap, in a random property test and in worked cases.
+
+**One difference you should know about:** `computeQuorum` counts every proxy the voter list shows for a present holder. If a holder chose not to check in for one of them, quorum still counts it. `presentFromRows` lists each such proxy in `warnings` (`proxy_not_checked_in`) so it is never silent; it does not change the voter list file. A proxy row whose holder is not checked in is warned about too (`proxy_holder_not_checked_in`) and quorum does not count it.
+
+### What AT-3 does not do
+
+- No route, no storage, no screen, no deployment; no clock, so rows carry no time. Your storage adds the time and enforces the unique keys above.
+- It does not revoke anything. Revoking a superseded proxy in the voter list is for you to do; it only tells you.
+- It does not check the snapshot signature (see above), and does not work out when a proxy expires: that is already done in the file.
+- It does not carry a limit on proxies per holder: the register's limit shows as the proxies in the file.
+- No release: version 0.6.0 has a blank release date in `version.json`.
 
 ### Develop
 

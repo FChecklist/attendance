@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 (not released; release date blank)
+
+- AT-3: proxy-aware check-in, a pure library (no route, storage or screen). `offerCheckIn` (step 1) says what a holder can be checked in for: themself, and each proxy the voter list's proxy register shows for the named meeting (snapshot version 2, `proxiesFor`), each with its own weight; each proxy not offered comes back with a plain reason. `confirmCheckIn` (step 2) takes an explicit confirmed list (nothing preselected; anything not offered refuses the whole check-in and records nothing) and returns the new rows: one for the holder and one per principal flagged `viaProxy` with the holder link and the mode (in person or remote).
+- A principal present in person wins: their proxy is not offered. If they check in after their proxy was recorded, the result carries their new own row plus two instructions: the proxy row is superseded (rows are append-only, never deleted or edited), and the proxy should be revoked in the voter list. The library only returns the instructions.
+- Idempotent (a repeat adds no second row; remote then in person adds one in-person row), two holders cannot both record one principal, and a holder's own right to attend, a holder with no vote, remote check-in and a version 1 file (no proxies) are handled explicitly. A proxy row whose proxy is no longer on the voter list (expired or revoked) no longer stands.
+- `effectiveRows` and `presentFromRows`: the rows that stand, and the `present` list `computeQuorum` takes (people who checked in themselves), so quorum counts according to the caller's own parameters. Tests show the two libraries agree, including a 300-case random property test. One known difference, reported and not hidden: `computeQuorum` counts every proxy the voter list shows for a present holder, so a proxy the holder chose not to check in for is listed in `warnings`.
+- Tampered input is refused (rows of another meeting, changed weight or unit, unknown or missing fields, a voter list for another meeting).
+
 ## 0.5.0 (not released; release date blank)
 
 - AT-2: quorum service. `computeQuorum` reads an eligibility snapshot (v1 or v2), the people present and the caller's quorum values, and returns `{ present, needed, minimumPresent, total, met, basis, failureAction, asOf }`, a report of people not counted, and a canonical record with a sha256 hash.
