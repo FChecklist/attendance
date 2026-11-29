@@ -129,6 +129,7 @@ export function computeQuorum(input: QuorumInput): QuorumOutcome {
 
   // ---- proxies ----
   const claimed = new Set<string>();
+  const claimedBy = new Map<string, string>(); // principal -> the holder it was counted for
   if (params.proxies === "count") {
     const unsaid = [...mine.keys()].sort().filter((h) => byEmail.get(h)!.proxiesFor.length > 0 && !confirmedBy.has(h));
     if (unsaid.length) return { ok: false, kind: "question", questions: unsaid.map((h) => ({ field: "present.proxiesConfirmed", ask: `${h} holds proxies on the voter list. Which of them did ${h} confirm they are present for? Please give the list in proxiesConfirmed (an empty list if none). We do not assume that every proxy shown was confirmed.` })) };
@@ -152,6 +153,7 @@ export function computeQuorum(input: QuorumInput): QuorumOutcome {
         m.proxies += BigInt(pp.weightMilli);
       } else m.proxies += 1n;
       claimed.add(pe);
+      claimedBy.set(pe, holder);
     }
   }
   // present holders whose proxies were not counted, with the reason
@@ -194,6 +196,13 @@ export function computeQuorum(input: QuorumInput): QuorumOutcome {
   const presentN = safe(present), neededN = safe(needed), minN = safe(minimumPresent), totalN = safe(total);
   const result = { present: presentN, needed: neededN, minimumPresent: minN, total: totalN, met, reason, personsCounted, floorPersons: floor, basis: params.basis, failureAction: met ? null : params.onFailure, asOf };
 
+  // exactly who was counted: each person counted in their own right, and each principal counted with the holder it was counted for.
+  // E-mail IDs are not put in the record: each is replaced by a sha256 (like presentListHash, so it can be guessed for a small list).
+  const idHash = (e: string) => sha256Hex("attendance/person/v1\n" + e);
+  const countedList = [
+    ...[...direct].map((e) => ({ kind: "own", person: idHash(e), heldBy: "" })),
+    ...[...claimedBy].map(([pe, holder]) => ({ kind: "proxy", person: idHash(pe), heldBy: idHash(holder) })),
+  ].sort((a, b) => (a.kind + a.person + a.heldBy < b.kind + b.person + b.heldBy ? -1 : 1));
   const presentList = [...modes].sort(([a], [b]) => (a < b ? -1 : 1)).map(([e, m]) => [e, m]);
   const record = {
     recordVersion: RECORD_VERSION,
@@ -219,6 +228,9 @@ export function computeQuorum(input: QuorumInput): QuorumOutcome {
       notCounted: Object.fromEntries(Object.entries(tally).sort(([a], [b]) => (a < b ? -1 : 1))),
       presentPeople: presentList.length,
       presentListHash: sha256Hex(canonicalJson(presentList)),
+      countedOwn: direct.size,
+      countedProxies: claimedBy.size,
+      countedHash: sha256Hex(canonicalJson(countedList)),
     },
   };
   const canonical = canonicalJson(record);

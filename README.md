@@ -2,7 +2,7 @@
 
 Townhall Records: attendance product (separate repo).
 
-## AT-2: quorum service (not released; this package is version 0.6.0)
+## AT-2: quorum service (not released; this package is version 0.6.1)
 
 A small, pure TypeScript library that works out whether a meeting or election has **quorum**. It reads an eligibility snapshot (version 1 or 2), the list of people who are present, and the quorum values you give it, and returns the answer **together with its working**, as a canonical record with a hash that can be written in a log.
 
@@ -51,6 +51,8 @@ Then pass `verifiedByCaller: true`. Without it the call is refused. The record s
 ### Choices worth knowing
 
 - The **record holds no e-mail IDs** (counts, the working, and a hash of the present list). The names of people who were not counted are in `report`, for the Organizer's screen only. **Treat `presentListHash` as personal data:** it is an unsalted sha256 of the present list, so for a small list anyone can confirm a guess by hashing likely addresses. Free text you put in `source.label` or `source.text` is copied into the record unchecked, so keep personal data out of it.
+
+**What the record binds about who was counted.** `working.countedHash` is a sha256 over the exact set of people counted in their own right and the principals counted through a proxy, each principal together with the holder it was counted for (every e-mail ID is itself hashed first; no address is in the record). The same counted set in any order gives the same hash; a different person, or the same principal counted for a different holder, gives a different hash, even when the weights are equal. `countedOwn` and `countedProxies` give the two counts. **Like `presentListHash`, these hashes are unsalted, so for a small list anyone can confirm a guess by hashing likely addresses. Treat them as personal data.**
 - Only people who may **vote** are in the total. Version 1 files carry no proxies, so "proxies count" with a version 1 file is refused.
 - A principal present remotely when remote does not count: their proxy still stands.
 - On the weight basis a unit counts once even if several people of the unit are present.
@@ -93,7 +95,7 @@ Line A is the older attendance quorum code. This library differs from it, on pur
 - No notice checking, no majority or ballot counting, no reading of rule packs.
 - No release: the release date in `version.json` is blank.
 
-## AT-3: proxy-aware check-in (version 0.6.0, not released)
+## AT-3: proxy-aware check-in (version 0.6.1, not released)
 
 A second pure library in the same package. A holder checks in **once** for themself and for each valid proxy, and each person is counted with their own weight. It does not know any law and keeps no limit of its own: **who may be checked in for whom comes from the voter list's proxy register** (snapshot version 2, `proxiesFor`, for the one named meeting event). A proxy that has expired or been revoked is simply absent from the file, so it is never offered. Same warnings as above: research tool, not legal advice; you verify the snapshot signature (`verifiedByCaller`).
 
@@ -134,6 +136,10 @@ const q = computeQuorum({ snapshot: ctx.snapshot, present: p.present, params, ex
 
 `effectiveRows` returns the rows that stand (`effective`), the proxy rows set aside (`superseded`) and the ended ones (`ended`). `presentFromRows` turns them into the `present` list that `computeQuorum` takes: one entry per person who checked in themself, in person over remote. Every entry **always** carries `proxiesConfirmed`: exactly the principals that holder has a standing proxy row for (empty when none). Principals who are present in person (superseded rows) or whose proxy is no longer on the voter list (ended rows) never appear in it. Principals are not listed as present themselves: `computeQuorum` counts only the confirmed proxies for a present holder, according to **your** parameters (proxies, remote, cap, least number of persons). The tests check that the two libraries agree for every combination of proxies, remote, basis and cap, in a random property test and in worked cases.
 
+**Only the quorum figure is authoritative.** `result.present` (and `record.working.holders`) is the answer. It is **not** the sum of the weights of the effective rows from `effectiveRows`: two people sharing one unit count the unit once; a holder with no own row (or who may not be counted) brings no proxy; a cap limits a holder with their proxies; and rows that are superseded or ended do not stand. Do not add up rows to get a quorum; call `computeQuorum`.
+
+**A proxy row's mode follows the holder's own row.** The holder is the one attending. If the holder's own row is in person and a proxy row they made earlier says remote (they came in person later), `effectiveRows` shows the proxy row as in person (corrected). A proxy row that says in person while its holder is only recorded as remote can happen (a remote holder later adds a proxy and asks for in person without confirming themself). It is **never refused**: the row is read as the holder's mode (remote), so a proxy is never counted more favourably than its holder. When a holder recorded as remote asks for `in_person` with `self: false`, we keep them remote, the new proxy rows are remote, and a plain message says so; to be recorded in person they check in again with `self: true`. A holder with no own row is left alone, and `presentFromRows` already warns about that case.
+
 **A proxy the holder did not check in for is not counted.** `presentFromRows` also lists each such proxy in `warnings` (`proxy_not_checked_in`, information only, and `computeQuorum` reports it as `proxy_not_confirmed`); it does not change the voter list file. A proxy row whose holder is not checked in is warned about too (`proxy_holder_not_checked_in`) and quorum does not count it.
 
 ### What AT-3 does not do
@@ -142,7 +148,7 @@ const q = computeQuorum({ snapshot: ctx.snapshot, present: p.present, params, ex
 - It does not revoke anything. Revoking a superseded proxy in the voter list is for you to do; it only tells you.
 - It does not check the snapshot signature (see above), and does not work out when a proxy expires: that is already done in the file.
 - It does not carry a limit on proxies per holder: the register's limit shows as the proxies in the file.
-- No release: version 0.6.0 has a blank release date in `version.json`.
+- No release: version 0.6.1 has a blank release date in `version.json`.
 
 ### Develop
 
