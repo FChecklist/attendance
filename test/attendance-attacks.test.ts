@@ -11,6 +11,7 @@ import { ERR } from "../src/error-messages";
 import { commit, staffActor } from "../src/audit";
 import { routeTable } from "../src/router";
 import { parseDelimited } from "../src/vendor/csv";
+import { entryText } from "./audit-text";
 import { enrolVoter, keyOf, makeHarness, moveVoter, newList, removeVoter, setCanAttend, SEED, waiting, type Harness, type Jar } from "./harness";
 import { sent } from "./signin-helpers";
 
@@ -259,7 +260,7 @@ describe("audit lines, mail, spreadsheet cells and the erased list", () => {
     await w.h.call("POST", `/api/lists/${w.sid}/attendance/sessions/${aid}/mark`, { voterId: keyOf(w.h, w.sid, { unit: "C-3" }) }, w.coJar);
     await w.h.call("GET", `/api/lists/${w.sid}/attendance/sessions/${aid}/sheet.csv`, undefined, w.jar);
     await w.h.call("POST", `/api/lists/${w.sid}/attendance/sessions/${aid}/close`, {}, w.jar);
-    const entries = await auditAll(w.h.env, w.sid); const text = JSON.stringify(entries);
+    const entries = await auditAll(w.h.env, w.sid); const text = entryText(entries);   // the entry content only: hash and signature are random text, and a flat like B-2 can appear in it by chance
     const types = entries.map((e) => e.entry.type);
     for (const t of ["attendance.session_created", "attendance.marked", "attendance.sheet_exported", "attendance.session_closed"]) expect(types, t).toContain(t);
     for (const bad of ["@", "sample.example", "Asha", "Bharat", "Chitra", "Family", "A-1", "B-2", "C-3", "9000000", "Annual meeting", "Club house", "Seed"]) expect(text, bad).not.toContain(bad);
@@ -269,6 +270,14 @@ describe("audit lines, mail, spreadsheet cells and the erased list", () => {
     const m = entries.filter((e) => e.entry.type === "attendance.marked").map((e) => e.entry.payload as Record<string, string>);
     for (const p of m) expect(p.voter).toMatch(/^p_[0-9a-f]{12}$/);
     for (const e of entries.filter((x) => x.entry.type === "attendance.marked")) expect((e.entry.actor as { pid: string }).pid).toMatch(/^p_[0-9a-f]{12}$/);
+  });
+
+  test("the audit search reads the entry content only: a flat that appears in a hash or signature by chance is not found, and a flat in the content is", () => {
+    const line = (content: object, sig: string) => ({ entry: content, hash: "0".repeat(64), sig }) as never;
+    expect(entryText([line({ type: "t", payload: {} }, "xxB-2xxA-1xxAshaxx")])).not.toMatch(/B-2|A-1|Asha/);
+    expect(entryText([line({ type: "t", payload: { flat: "B-2" } }, "x")])).toContain("B-2");
+    // and every audit search of the suite goes through it: no test stringifies a whole signed line
+    for (const f of readdirSync("test").filter((n) => /\.test\.ts$/.test(n))) expect(readFileSync("test/" + f, "utf8"), f).not.toMatch(/JSON\.stringify\(\s*(entries|await auditAll)/);
   });
 
   test("none of the attendance routes sends or queues a mail", async () => {

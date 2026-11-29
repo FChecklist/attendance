@@ -7,8 +7,8 @@ Words: **kept** = same text, same assertions. **changed** = the behaviour assert
 
 How the ported files get their lists: `test/harness.ts` has the exports of the Voter List harness (`makeHarness`, `newList`, `enrolVoter`, `waiting`, `Jar`) built on the A5 intake and A6 sign-in. It stands in for the Voter List: `newList` imports a first made-up signed snapshot (it needs one person, so it holds one SEED person who may not attend: `list.seed@sample.example`, never counted or shown); `enrolVoter` stages a person; a call to `/api/lists/<id>/records/decide` (a Voter List route, answered by the harness, not by the router: a test pins that the router has no such route) approves the staged people and imports a newer signed snapshot through the real intake. Attendance sees only snapshots.
 
-Counts of these 100 source tests: 7 kept, 45 changed, 41 deferred, 4 dropped, 3 stay in Voter List. (After A7: 3 kept, 38 changed, 52 deferred. A8 took 11 of the deferred: 4 kept, 7 changed. Each row below says which.)
-Ported files in this repo: `test/attendance.test.ts` (19 tests: 13 from A7, 6 from A8), `test/attendance-round7.test.ts` (17: 16 + 1), `test/attendance-round8.test.ts` (13: 8 + 5, one of the 5 is new), `test/attendance-round13.test.ts` (3), `test/attendance-round15.test.ts` (5), plus the new `test/attendance-attacks.test.ts` (23, A7) and `test/roster.test.ts` (40: 36 from A8, the upload lists, no source test, and 4 from the A8 fix round 1; this line said 34 before, which was wrong), plus `test/sheet-stress.test.ts` (71: 61 in round 1, +10 worst accepted files in round 2) and `test/sheet-equivalence.test.ts` (5), both new in the A8 fix round 1, plus `test/attend-failclosed.test.ts` (37) and `test/sheet-limits.test.ts` (11), both new in the A8 fix round 2 (no source test; whole suite after round 2: 694 tests, 50160 expects, 32 files). `test/scan.ts` is copied from the source (used by the round 7 test).
+Counts of these 100 source tests: 15 kept, 50 changed, 28 deferred, 4 dropped, 3 stay in Voter List. (After A7: 3 kept, 38 changed, 52 deferred. A8 took 11 of the deferred: 4 kept, 7 changed. A9 took 13 of the 41 that were left, the page tests of round 7: 8 kept, 5 changed. Each row below says which.) The page tests of four more source files, which are not among the 100, are in the section "A9" at the end.
+Ported files in this repo: `test/attendance.test.ts` (19 tests: 13 from A7, 6 from A8), `test/attendance-round7.test.ts` (39: 16 + 1 + 22 page tests of A9), `test/attendance-round8.test.ts` (13: 8 + 5, one of the 5 is new), `test/attendance-round13.test.ts` (3), `test/attendance-round15.test.ts` (5), plus the new `test/attendance-attacks.test.ts` (23, A7) and `test/roster.test.ts` (40: 36 from A8, the upload lists, no source test, and 4 from the A8 fix round 1; this line said 34 before, which was wrong), plus `test/sheet-stress.test.ts` (71: 61 in round 1, +10 worst accepted files in round 2) and `test/sheet-equivalence.test.ts` (5), both new in the A8 fix round 1, plus `test/attend-failclosed.test.ts` (37) and `test/sheet-limits.test.ts` (11), both new in the A8 fix round 2 (no source test; whole suite after round 2: 694 tests, 50160 expects, 32 files). `test/scan.ts` is copied from the source (used by the round 7 test; A9 made `filesUnder` return `/` paths on Windows). A9 adds `test/attendance-pages.test.ts` (19), `test/attendance-round5.test.ts` (5), `test/attendance-round6.test.ts` (4), `test/attendance-round14.test.ts` (7), the new `test/pages-flow.test.ts` (14) and `test/pages-attacks.test.ts` (19), one test in `test/attendance-attacks.test.ts` (now 24), and the helpers `test/page-dom.ts`, `test/page-run.ts`, `test/audit-text.ts`. Whole suite after A9: 785 tests, 52145 expects, 38 files; after A9 fix round 1 (`test/pages-races.test.ts`, 21): 806 tests, 52220 expects, 39 files.
 
 Rules that CHANGED on purpose (each is in CHANGELOG 0.12.0 and the README):
 1. **A session keeps the list it was made on** (M7). A person a newer file adds is not in an older session; a person a newer file leaves out (or who moves flat: a new person key, M2) cannot be marked and cannot mark in a session still open. A closed session shows everyone of its snapshot.
@@ -65,10 +65,10 @@ Rules that CHANGED on purpose (each is in CHANGELOG 0.12.0 and the README):
 | [3. the co-organizer's view: CSV, find bo] the session says which view it is: full for the Organizer, limited for a co-organizer (181) | changed: set-up through the harness (the harness stands in for the Voter List) |
 | [3. the co-organizer's view: CSV, find bo] the co-organizer's sheet is the limited view and says so in its column names and file name; the Organizer's sheet is as before (187) | changed: set-up through the harness (the harness stands in for the Voter List) |
 | [3. the co-organizer's view: CSV, find bo] a co-organizer finds a person by flat or member ID only, not by name; the Organizer can use both (202) | changed: set-up through the harness (the harness stands in for the Voter List) |
-| [3. the co-organizer's view: CSV, find bo] the page shows the limited view to a co-organizer, and the find box asks for a flat or member ID only (224) | deferred to A9: runs public/assets/attendance.js on a fake page |
-| [3. the co-organizer's view: CSV, find bo] the page shows the full view to the Organizer, and the find box also takes a name (229) | deferred to A9: page |
-| [3. the co-organizer's view: CSV, find bo] the page follows the view the server names, not the role: when they differ, the server's view is the one shown (234) | deferred to A9: page |
-| [3. the co-organizer's view: CSV, find bo] when the answer has no view, the page follows the role (a co-organizer is shown the limited view) (238) | deferred to A9: page |
+| [3. the co-organizer's view: CSV, find bo] the page shows the limited view to a co-organizer, and the find box asks for a flat or member ID only (224) | changed: A9. The page runs on the fake page of `test/page-run.ts`; the list the page is given has this repo's shape (`source`, `verifySlug`) instead of `kind`, `link`; assertions unchanged (`test/attendance-round7.test.ts`, block "3. ... the page") |
+| [3. the co-organizer's view: CSV, find bo] the page shows the full view to the Organizer, and the find box also takes a name (229) | changed: A9. The page runs on the fake page of `test/page-run.ts`; the list the page is given has this repo's shape (`source`, `verifySlug`) instead of `kind`, `link`; assertions unchanged (`test/attendance-round7.test.ts`, block "3. ... the page") |
+| [3. the co-organizer's view: CSV, find bo] the page follows the view the server names, not the role: when they differ, the server's view is the one shown (234) | changed: A9. The page runs on the fake page of `test/page-run.ts`; the list the page is given has this repo's shape (`source`, `verifySlug`) instead of `kind`, `link`; assertions unchanged (`test/attendance-round7.test.ts`, block "3. ... the page") |
+| [3. the co-organizer's view: CSV, find bo] when the answer has no view, the page follows the role (a co-organizer is shown the limited view) (238) | changed: A9. The page runs on the fake page of `test/page-run.ts`; the list the page is given has this repo's shape (`source`, `verifySlug`) instead of `kind`, `link`; assertions unchanged (`test/attendance-round7.test.ts`, block "3. ... the page") |
 | [4. Hindi for the texts the server builds] the one list of server-built texts holds the modes, the upload reasons, the country names and every message, and each has Hindi (307) | deferred to A10: Hindi: the one list of server texts (src/error-messages.ts is here now; the Hindi file is not) |
 | [4. Hindi for the texts the server builds] the mode texts the session views carry (modeText) are the ones in the list, each with its own Hindi (315) | deferred to A10: Hindi |
 | [4. Hindi for the texts the server builds] a server message that is built in another file cannot slip in without Hindi: upload errors, code limits, conflicts, guards (323) | deferred to A10: Hindi |
@@ -87,15 +87,15 @@ Rules that CHANGED on purpose (each is in CHANGELOG 0.12.0 and the README):
 | [5. my / mine / your / yours in text the ] no source file or page that builds text for people has one: src, functions, dev server, scripts, scripts of the pages and the pages (454) | deferred to A10: wording scan of every source file and page |
 | [5. my / mine / your / yours in text the ] the notes the team reads have none: KNOWLEDGE.md, CHANGELOG.md, ASSUMPTIONS.md and README.md (docs/ holds working papers, not screen text, and is left out) (466) | deferred to A11: wording scan of the notes (docs) |
 | [5. my / mine / your / yours in text the ] the live texts have none: every message, the modes, the upload reasons, the countries, the CSV sheets, the e-mailed codes and what the API says (470) | deferred to A10: wording scan of the live texts |
-| [6. a failed first load shows a kind erro] ${P.name}: a ${status // "dropped connection"} answer shows the kind line and a Try again button; pressing it loads the page (521) | deferred to A9: page: failed first load |
-| [6. a failed first load shows a kind erro] a retry that fails again shows the line and the button again, and a later success loads the page (535) | deferred to A9: page |
-| [6. a failed first load shows a kind erro] organizer page: the sessions of the chosen list failing to load also shows the line and the button (543) | deferred to A9: page |
-| [6. a failed first load shows a kind erro] voter page: the call for this e-mail ID failing (not 401) also shows the line and the button (554) | deferred to A9: page |
-| [6. a failed first load shows a kind erro] a fault in the page itself (not an answer from the server) shows the same kind line and button, without the script's own words (559) | deferred to A9: page |
-| [6. a failed first load shows a kind erro] the answers that already had their own page are unchanged: 401 opens sign-in, 410 says the list is closed, neither shows the retry (566) | deferred to A9: page |
-| [6. a failed first load shows a kind erro] the error words are plain and kind: no my / your, and the line is in the message list (573) | deferred to A9: page |
-| [6. a failed first load shows a kind erro] the voter page explains the one-person rule to an e-mail ID that is on more than one flat, and not to one that is on a single flat (578) | deferred to A9: page |
-| [the voter page header] a signed-in voter sees the e-mail ID and a Sign out button, not the names of page parts (replaceChildren takes children, not an array) (592) | deferred to A9: page header |
+| [6. a failed first load shows a kind erro] ${P.name}: a ${status // "dropped connection"} answer shows the kind line and a Try again button; pressing it loads the page (521) | kept: A9. Same text, same assertions (`test/attendance-round7.test.ts`, `test/page-run.ts` holds the fake page) |
+| [6. a failed first load shows a kind erro] a retry that fails again shows the line and the button again, and a later success loads the page (535) | kept: A9. Same text, same assertions (`test/attendance-round7.test.ts`, `test/page-run.ts` holds the fake page) |
+| [6. a failed first load shows a kind erro] organizer page: the sessions of the chosen list failing to load also shows the line and the button (543) | changed: A9. The list the page is given has this repo's shape (`source`, `verifySlug`); assertions unchanged |
+| [6. a failed first load shows a kind erro] voter page: the call for this e-mail ID failing (not 401) also shows the line and the button (554) | kept: A9. Same text, same assertions (`test/attendance-round7.test.ts`, `test/page-run.ts` holds the fake page) |
+| [6. a failed first load shows a kind erro] a fault in the page itself (not an answer from the server) shows the same kind line and button, without the script's own words (559) | kept: A9. Same text, same assertions (`test/attendance-round7.test.ts`, `test/page-run.ts` holds the fake page) |
+| [6. a failed first load shows a kind erro] the answers that already had their own page are unchanged: 401 opens sign-in, 410 says the list is closed, neither shows the retry (566) | kept: A9. Same text, same assertions (`test/attendance-round7.test.ts`, `test/page-run.ts` holds the fake page) |
+| [6. a failed first load shows a kind erro] the error words are plain and kind: no my / your, and the line is in the message list (573) | kept: A9. Same text, same assertions (`test/attendance-round7.test.ts`, `test/page-run.ts` holds the fake page) |
+| [6. a failed first load shows a kind erro] the voter page explains the one-person rule to an e-mail ID that is on more than one flat, and not to one that is on a single flat (578) | kept: A9. Same text, same assertions (`test/attendance-round7.test.ts`, `test/page-run.ts` holds the fake page) |
+| [the voter page header] a signed-in voter sees the e-mail ID and a Sign out button, not the names of page parts (replaceChildren takes children, not an array) (592) | kept: A9. Same text, same assertions (`test/attendance-round7.test.ts`, `test/page-run.ts` holds the fake page) |
 
 ### attendance-round8.test.ts
 
@@ -149,7 +149,87 @@ A8 also added one test to this file that has no source line: a sheet upload stor
 ### Other source attendance files (not read again for A7)
 
 PLAN-AT1 section 5 classifies them; this slice did not change that:
-- `attendance-pages.test.ts`, `attendance-round6.test.ts`, `attendance-round14.test.ts` §1-2: pages and scripts, **A9** (`attendance-round6` also reads `error-messages`, which is here now).
-- `attendance-round5.test.ts`: sign-in routes, **A6** (done, `test/signin*.test.ts`); its CSV part, **A3** (done, `test/sheet-reader.test.ts`).
+- `attendance-pages.test.ts`, `attendance-round5.test.ts`, `attendance-round6.test.ts`, `attendance-round14.test.ts` §1-2: pages and scripts, **A9, done** (section "A9" below).
+- `attendance-round5.test.ts`: its tests are page tests, a CSV test and a Hindi test (not the sign-in routes, as this line said before A9); A9 ported 5 of its 6, test 3 is A10.
 - `attendance-round10.test.ts` §1-3 (purge of a withdrawn voter, undo with a mark), `attendance-round12.test.ts` §1, `attendance-round14.test.ts` §3, `attendance-round16.test.ts` §1-2: **stay in Voter List**. Round 10 §2b (a mark is deletable only through the purge) is replaced by "only when the list is erased" in `test/schema.test.ts` (A4).
 - The version and commit tests of rounds 8, 10, 13, 14, 15, 16: **A11**.
+
+### A9: the page tests (source files that were not read for A7)
+
+Source: `attendance-pages.test.ts` (22 tests), `attendance-round5.test.ts` (6), `attendance-round6.test.ts` (4 tests: 2, 2b, 4, 5), `attendance-round14.test.ts` (9 tests; §1-2 are pages). The page tests of `attendance-round7.test.ts` (§3 page, §6, header) are in the round 7 table above (13 rows turned from "deferred to A9" into kept or changed). The pages run in two ways: the ported tests use the tiny fake page of `test/page-run.ts` (a stand-in for the shared helpers, as in the source); the new tests use `test/page-dom.ts` (the REAL helpers on a fake document, with the real router behind `fetch`). Words as above.
+
+Counts of these 41 source tests (the 13 round 7 rows are counted above, not here): 16 kept, 18 changed, 4 deferred to A10 (Hindi), 2 stay in Voter List, 1 deferred to A11 (version). The files here hold 35 tests: 34 ported ones and one new one that replaces a Voter List test.
+
+#### attendance-pages.test.ts (22) in `test/attendance-pages.test.ts` (19)
+
+| Source test (line) | What became of it |
+|---|---|
+| [files] each page loads files that exist, has no inline script or handler, and is routed (39) | changed: the line that asked for `/assets/lang/hi.js` is gone until the Hindi file exists (A10); the rest is the source's |
+| [files] no innerHTML, eval or string timers in the new scripts (51) | kept |
+| [files] every address the new scripts call is a real route (54) | changed: ids are `lst_...`; the file-import route is added to the routes and to the needles; the rest is the source's |
+| [wording] no my / mine / your / yours in any text of the new pages and scripts (73) | kept |
+| [wording] no nickname and no host in text people read; names are only Name (77) | kept |
+| [wording] no tick box, no 'I agree', and a plain notice line with a Terms link instead (83) | changed: there is no Terms page in this repo, so the link and the sentence that named it are gone; the test now asserts no tick box, no "I agree", NO link to terms, and the two new notice lines. Listed for the owner (CHANGELOG 0.14.0) |
+| [wording] the button says mark present (91) | kept |
+| [wording] no money, price, payee or payment text (96) | kept |
+| [wording] no invented date or number is written into a page (100) | kept |
+| [wording] the one allowed exception line is not needed here (103) | kept |
+| [Hindi] every plain sentence has a Hindi key or pattern; consent lines have none (109) | deferred to A10: the Hindi file |
+| [Hindi] running texts with a number have a Hindi pattern (115) | deferred to A10: Hindi |
+| [Hindi] no Hindi line for the notice, and the Hindi text is not the English text (118) | deferred to A10: Hindi |
+| [CSV] the Organizer gets everyone on the list, who is present and how, as a CSV file (141) | changed: set-up through the harness; the voter id is the person key |
+| [CSV] a co-organizer gets masked names and e-mail IDs (152) | changed: set-up through the harness |
+| [CSV] a person marked by e-mail code shows that way; a closed session still downloads (158) | changed: set-up through the harness |
+| [CSV] every download leaves a row in the signed log, with counts and no personal data (168) | changed: the audit export route is a later slice, so the chain is verified with `verifyAudit` (as in `attendance.test.ts`); the same words are searched |
+| [CSV] signed-out, a stranger and an unknown session are refused (178) | changed: set-up through the harness |
+| [CSV] a cell that starts like a formula is defused; a list made from an uploaded sheet has the same CSV (184) | kept |
+| [CSV] a closed and erased list gives no sheet (192) | changed: the erase is `UPDATE att_lists` (there is no `societies` table) |
+| [API] the list picker shows Voter Lists and uploaded sheets with the voter link, and needs sign in (199) | changed: the answer has `source` (`snapshot` or `upload`) and `verifySlug` instead of `kind` and `link`; `countries` and the 401 are as in the source |
+| [API] a signed-in voter sees only where this e-mail ID is on the list; signed-out is refused; a stranger sees none (210) | changed: the answer also holds `listSource`; a stranger cannot sign in at all since A6, so the "sees none" case is the seed person (on the file, may not attend) |
+
+(Rows marked "changed: set-up" keep every assertion of the source; the change is how the list is made.)
+
+#### attendance-round5.test.ts (6) in `test/attendance-round5.test.ts` (5)
+
+| Source test (line) | What became of it |
+|---|---|
+| [round 5] 1. organizer sign-in page masks the e-mail ID after the code is sent (33) | kept |
+| [round 5] 2. CSV cells that start like a formula are defused, in every column of the sheet (44) | changed: reads `src/vendor/csv.ts` (the source's `src/csv.ts`); same text and assertions |
+| [round 5] 3. every server error message that reaches the page has a Hindi line (52) | deferred to A10: Hindi |
+| [round 5] 4. the three organizer auth routes exist and are what the page calls (61) | changed: `routeTable` from `src/router.ts` (the source: `src/handler.ts`); same assertions |
+| [round 5] 5. a 410 (erased or closed list) shows a plain closed message, not a blank page (68) | changed: the line that asked for a Hindi line of the message is gone until A10; the rest is the source's |
+| [round 5] 6. the mark button and its screen have no your / yours / my / mine in visible text (76) | kept |
+
+(The A7 table said this file was "sign-in routes, A6 (done)" and "its CSV part, A3 (done)". That was only partly right: its tests are page tests, a CSV test and a Hindi test; the sign-in routes are in `test/signin*.test.ts`, and these five are ported here.)
+
+#### attendance-round6.test.ts (4) in `test/attendance-round6.test.ts` (4)
+
+| Source test (line) | What became of it |
+|---|---|
+| [round 6] 2. every message in ERROR_MESSAGES has a Hindi line, and the server uses the list (30) | changed: the Hindi assertion is A10; the rest (the list is long, the country template is in it, `src/attendance.ts` has no message literal, every `ERR` value is in the list) is the source's. It found one literal (`Please sign in.`), now `ERR.signedOut` |
+| [round 6] 2b. messages written in the page scripts, and the other server files, are all in the list (39) | changed: the files scanned are `src/auth.ts` and `src/router.ts` (the source: `auth.ts`, `handler.ts`, `store.ts`); `src/team.ts` has three messages for a team page that does not exist, pinned by name; Hindi is A10 |
+| [round 6] 4. maskMail keeps only the first letter before @ when the domain has no dot (both pages) (44) | kept |
+| [round 6] 5. each organizer table button says whose row it marks (52) | changed: the list the page is given has this repo's shape (`source`, `verifySlug`); same assertion |
+
+#### attendance-round14.test.ts (9) in `test/attendance-round14.test.ts` (7)
+
+| Source test (line) | What became of it |
+|---|---|
+| [1. no checkbox] the scan reads real files (11) | changed: it names this repo's files (`src/router.ts`, the two page scripts) |
+| [1. no checkbox] no file holds a checkbox input (12) | kept |
+| [1. no checkbox] the pattern is real: it catches each spelling (13) | kept |
+| [1. no checkbox] the three old places use the helper and never read .checked (16) | stays in Voter List: the three places are Voter List pages (`organizer.js`, `organizer-work.js`), not copied. Replaced by a new test: the pages here never read `.checked` |
+| [2. VL.toggle] role=switch, aria-pressed flips on click, ... (46) | kept |
+| [2. VL.toggle] starts pressed, and takes its own words (55) | kept |
+| [2. VL.toggle] the button keeps the 44 px touch target through .btn (59) | kept |
+| [3. the documents-required value round-trips] (63) | stays in Voter List: the documents toggle of the Voter List page |
+| [4. the version] the 0.3.9 entry names b69ea3da (74) | deferred to A11: version and commit |
+
+(`filesUnder` in `test/scan.ts` now returns `/` paths on Windows: the scan test names files with `/`.)
+
+#### New tests of A9 (no source test)
+
+- `test/pages-flow.test.ts` (14): the pages used end to end. The Organizer signs in, makes a list from a signed file and from an uploaded sheet, with the preview, the refusal and the button that stays off; makes a session; marks; finds a person; closes; downloads the sheet. A co-organizer sees the limited view. A voter signs in, sees own rows, marks once, and on an uploaded list sees the label. An erased list shows a closed message. Every write carries `x-att: 1`.
+- `test/pages-races.test.ts` (21, A9 fix round 1, no source test): stale answers on the pages. Holds an answer back, changes the page, lets the answer in. "Make the list" stays off after an edit during a check (fine rows and a bad "Allowed to attend"), after a second check, a sign-out, an edit during the make; late and out-of-order check answers are ignored; a double press makes one list; the make sends the checked body (file bytes at check time) even if the file is swapped without an event (B1). A refused make and a refused check clear the preview (N2). File import: another file chosen while one is read sends nothing, double press imports once, sign-out stops a late answer (N3). Open list, open session, sheet link, Mark present, Close (question open while the list changes), double press of mark and close, and the voter page double press: never to the wrong list or session.
+- `test/pages-attacks.test.ts` (19): hostile text as text on every screen; no script can set HTML; the policy and headers (the file, and every answer of the API); no personal data on public pages; no third-party script; no terms link; no inline style; the CSRF header on every write route; the version and the release notes.
+- `test/attendance-attacks.test.ts`: +1 (the audit search reads the entry content only). The audit search of three files no longer reads the signature (`test/audit-text.ts`).

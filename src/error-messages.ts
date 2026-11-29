@@ -6,6 +6,7 @@
 // No Hindi line is written for a consent notice (the owner's rule), and none of these texts is one.
 export const ERR = {
   notFound: "Not found.",
+  signedOut: "Please sign in.",   // A9: was a literal in src/attendance.ts (a mark with no readable signed-in address)
   erased: "This list has been closed and its details erased.",
   badTitle: "Please type a title of 2 to 80 letters.",
   badMode: "Please choose how people are checked: in person, online or offline.",
@@ -99,7 +100,7 @@ const PAGE = [
   "This page could not be opened just now. Nothing was changed. Please try again.",
 ];
 /** The country message as it appears with the real country list (the one template string). */
-export const ERROR_MESSAGES: readonly string[] = [...Object.values(ERR), ...SHARED, ...PAGE, ...UPLOAD_ERRORS, ...NO_CONTACT, badCountry(Object.keys(COUNTRY_TZ))];
+export const ERROR_MESSAGES: readonly string[] = [...new Set([...Object.values(ERR), ...SHARED, ...PAGE, ...UPLOAD_ERRORS, ...NO_CONTACT, badCountry(Object.keys(COUNTRY_TZ))])];
 
 /** Everything the server words for these pages: the messages above, the session modes, the reasons a sheet row is left out and the country names. Each has a Hindi line. */
 export const SERVER_TEXTS: readonly string[] = [...new Set([...ERROR_MESSAGES, ...Object.values(MODE_WORDS), ...Object.values(ROSTER_WHY), ...Object.keys(COUNTRY_TZ)])];

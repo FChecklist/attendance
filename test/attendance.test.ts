@@ -7,6 +7,7 @@ import { eraseListStatements } from "../src/erase";
 import { handle } from "../src/router";
 import { readXlsx } from "../src/vendor/xlsx";
 import { mapHeaders } from "../src/vendor/importer";
+import { entryText } from "./audit-text";
 import { enrolVoter, keyOf, makeHarness, newList, SEED, setCanAttend, waiting } from "./harness";
 
 async function society() {
@@ -90,7 +91,7 @@ describe("attendance sessions", () => {
     expect(pub.status).toBe(200); expect(pub.json.sessions[0].counts).toEqual({ eligible: 2, present: 1 });
     for (const t of [pub.text, (await s.h.call("GET", `/api/v/${s.slug}/attendance/${id}`)).text]) for (const bad of ["Asha", "Bharat", "sample.example", "A-1", "9000000201", "voterId"]) expect(t).not.toContain(bad);
     // changed: the audit export route is a later slice, so the chain is read and verified directly (src/audit.ts)
-    const verified = (await verifyAudit(s.h.env, s.sid)).ok; const entries = await auditAll(s.h.env, s.sid); const trail = JSON.stringify(entries);
+    const verified = (await verifyAudit(s.h.env, s.sid)).ok; const entries = await auditAll(s.h.env, s.sid); const trail = entryText(entries);   // the entry content only (the signature is random text, a word can appear in it by chance)
     expect(verified).toBe(true);
     for (const bad of ["asha@", "Asha", "9000000201"]) expect(trail).not.toContain(bad);
     const types = entries.map((e) => e.entry.type); expect(types).toContain("attendance.session_created"); expect(types).toContain("attendance.marked");

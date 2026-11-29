@@ -1,6 +1,6 @@
 // A6: the HTTP router. One function, handle(request, env, now), for the Pages Function, a dev server and the tests. It mounts the sign-in routes, the member and staff routes
 // of this slice, the team routes, the A5 snapshot import, (A7) the attendance routes: sessions, marks, the sheet, a voter's own rows and the public counts, and (A8) the blank template and the
-// upload of a sheet that makes a list. (The pages and the audit pages come in later slices.) Trimmed from voter-list src/handler.ts.
+// upload of a sheet that makes a list. (The pages of A9 are in public/; the audit pages come in a later slice.) Trimmed from voter-list src/handler.ts.
 //
 // Rules kept from the source: a write (anything but GET and HEAD) needs the header `x-att: 1` (a form on another site cannot set it) and, when the browser sends an Origin, the same host (CSRF);
 // every answer is `no-store` with the usual security headers; cookies are HttpOnly, SameSite=Strict and Secure (test mode alone drops Secure, and test mode is refused on https: src/mode.ts).
@@ -10,6 +10,7 @@ import { pseudonym } from "./audit";
 import { checkTurnstile, COOKIE_MEMBER, COOKIE_STAFF, endSession, MEMBER_SESSION_MS, rateLimit, sessionFrom, startCode, STAFF_SESSION_MS, verifyCode, type Session } from "./auth";
 import type { Env } from "./db";
 import { HttpError } from "./errors";
+import { COUNTRY_TZ } from "./error-messages";
 import { FROM_SNAPSHOT_PATH, fromSnapshotRoute } from "./intake";
 import { testMode } from "./mode";
 import { myRosters, ROSTER_MAX_BODY, uploadRoster, type RosterInput } from "./roster";
@@ -105,7 +106,8 @@ route("GET", "/api/v/:slug/me", async (r) => {
 });
 
 // ------------------------------------------------------------------------------------------------------------------ staff: lists and taking in a snapshot file (A5)
-route("GET", "/api/attendance/lists", async (r) => json(await myLists(r.env, (await staffSession(r)).email)));
+// `countries`: the names the upload form offers (A9; the same list src/roster.ts accepts).
+route("GET", "/api/attendance/lists", async (r) => { const s = await staffSession(r); return json({ email: s.email, ...(await myLists(r.env, s.email)), countries: Object.keys(COUNTRY_TZ) }); });
 route("POST", FROM_SNAPSHOT_PATH, async (r) => {
   const s = await staffSession(r);
   await rateLimit(r.env, `import-p:${await pseudonym(r.env, s.email)}`, 20, 3_600_000, r.now, "Too many files in the last hour. Please wait a little and try again.");   // N5 of the A5 audit
@@ -134,7 +136,12 @@ const csv = (body: string, type: string, filename: string) => new Response(body,
 const BY_COOKIE = { vary: "Cookie" };
 route("GET", "/api/v/:slug/attendance", async (r) => { const l = await liveSlug(r); const x = await publicSessions(r.env, l, (await memberOf(r, l))?.email ?? null); return json(x.body, 200, BY_COOKIE); });
 route("GET", "/api/v/:slug/attendance/:aid", async (r) => { const l = await liveSlug(r); const x = await publicSession(r.env, l, r.params.aid!, (await memberOf(r, l))?.email ?? null); return json(x.body, 200, BY_COOKIE); });
-route("GET", "/api/v/:slug/attend/me", async (r) => { const l = await liveSlug(r); return json(await myRows(r.env, l, (await memberOnly(r, l)).email)); });
+// `listSource` (A9): "upload" or "snapshot", so the voter page can say that an uploaded list is not verified by a Voter List. Only a signed-in member of this list gets it.
+route("GET", "/api/v/:slug/attend/me", async (r) => {
+  const l = await liveSlug(r); const m = await memberOnly(r, l); const rows = await myRows(r.env, l, m.email);
+  const src = await r.env.DB.prepare("SELECT source FROM att_lists WHERE id = ?").bind(l.id).first<{ source: string }>();
+  return json({ ...rows, listSource: src?.source === "upload" ? "upload" : "snapshot" });
+});
 route("POST", "/api/v/:slug/attendance/:aid/here", async (r) => {
   const l = await liveSlug(r); const b = await r.body(); const s = await memberOnly(r, l);
   return json(await markSelf(r.env, r.now, l, s.email, r.params.aid!, b.voterId));

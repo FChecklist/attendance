@@ -195,7 +195,7 @@ const SQL_BY_THIS_EMAIL = "SELECT 1 FROM att_marks WHERE session_id = ? AND meth
 async function mark(env: Env, list: ListRow, s: SessionRow, personKey: string, method: "email" | "organizer", actorEmail: string, actorRole: string, now: number) {
   notErased(list);
   if (s.status !== "open") throw new HttpError(409, ERR.closed, "closed");
-  const actor = addressOf(actorEmail); if (!actor) throw new HttpError(401, "Please sign in.", "signed_out");
+  const actor = addressOf(actorEmail); if (!actor) throw new HttpError(401, ERR.signedOut, "signed_out");
   const person = KEY.test(personKey) ? await markable(env, s, personKey) : null;
   if (!person) throw new HttpError(404, ERR.personNotOnList, "not_on_list");   // not on the session's snapshot, may not attend, or left out by a newer file
   if (await env.DB.prepare(SQL_SAME_MARK).bind(s.id, personKey).first()) throw new HttpError(409, ERR.alreadyPresent, "already_present");

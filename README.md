@@ -2,7 +2,7 @@
 
 Townhall Records: attendance product (separate repo).
 
-## AT-2: quorum service (not released; this package is version 0.13.0)
+## AT-2: quorum service (not released; this package is version 0.14.0)
 
 A small, pure TypeScript library that works out whether a meeting or election has **quorum**. It reads an eligibility snapshot (version 1 or 2), the list of people who are present, and the quorum values you give it, and returns the answer **together with its working**, as a canonical record with a hash that can be written in a log.
 
@@ -144,7 +144,7 @@ const q = computeQuorum({ snapshot: ctx.snapshot, present: p.present, params, ex
 
 ### What AT-3 does not do
 
-- No route, no storage, no screen, no deployment; no clock, so rows carry no time. Your storage adds the time and enforces the unique keys above.
+- The library files (`src/quorum.ts`, `src/checkin.ts`) have no route, no storage, no screen and no deployment of their own; no clock, so rows carry no time. Your storage adds the time and enforces the unique keys above.
 - It does not revoke anything. Revoking a superseded proxy in the voter list is for you to do; it only tells you.
 - It does not check the snapshot signature (see above), and does not work out when a proxy expires: that is already done in the file.
 - It does not carry a limit on proxies per holder: the register's limit shows as the proxies in the file.
@@ -178,7 +178,7 @@ bun run test
 
 **Who sees what.** Organizer: names and e-mail IDs in full, every action. Co-organizer: view, mark and the sheet, with names and e-mail IDs partly hidden and no name search. Someone who is not on the list's team gets "not found"; a list that was erased is "gone" (410) on the public pages and for every signed-in person who still has a session (someone with no session is told to sign in first, and so is the list's own Organizer, because the erase removes their sign-in). The public pages (`/api/v/<link>/attendance`) show the time, how, state and counts to anyone, and the title and place only to a voter who signed in for that link and may attend; every answer is `no-store` and says `Vary: Cookie`. A voter's own page lists only that voter's rows. The signed audit lines name people only by private codes, never an address, a name or a flat. The attendance sheet (CSV) writes any cell that could start a spreadsheet formula with a leading apostrophe.
 
-Not in this slice: the pages and the Hindi texts, a cached public count, the erase route and the audit export route. `TEST-MAP.md` says what became of every source test.
+Not in this slice (the pages came in A9, below): the Hindi texts, a cached public count, the erase route and the audit export route. `TEST-MAP.md` says what became of every source test.
 
 ## Upload lists (A8, not deployed)
 
@@ -187,8 +187,20 @@ An Organizer with no Voter List file can make a list from a sheet. `GET /api/att
 - **Who:** a listed Organizer (`ORGANIZERS`), or anyone signed in where sign-up is open. A co-organizer and the host seat cannot (403).
 - **What a row needs:** a flat / house / member ID, a name (at most 120 letters) and an e-mail ID that is a proper address (the one `addressOf` form). A row without them is left out and counted under its reason; the same flat and address twice is one person (if the two rows disagree on "Allowed to attend", the upload is refused and the rows are named). `Allowed to attend: No` keeps the person on the list but not counted and not markable.
 - **Limits:** a file of at most 8 MB (Excel) or 3 MB (text), 6,000 rows, 20 uploads or previews an hour for one person, 10 lists for one Organizer. The size is checked before the file is decoded. A list is never added to or replaced by an upload: every upload is a new list with a new link.
-- **A session on it** works as on any list: the same routes, the same roles (the Organizer can invite co-organizers), the same public counts. An upload list has no snapshot file; its pages must say it is "uploaded by the Organizer, not verified by a Voter List" (A9).
+- **A session on it** works as on any list: the same routes, the same roles (the Organizer can invite co-organizers), the same public counts. An upload list has no snapshot file; its pages say it is "uploaded by the Organizer, not verified by a Voter List" (A9).
 - **No mail** is sent by an upload.
+
+## The pages (A9, not deployed)
+
+Two pages in `public/`: **`/attendance/`** for the Organizer and co-organizers and **`/attend/<link>`** for voters (`public/_redirects` serves the second page for any link). They are plain files (no framework, no build step, no package): `assets/attendance.js`, `attend.js`, `ui.js`, `steps.js`, `i18n.js`, `app.css`. `functions/api/[[path]].ts` sends every `/api/*` request to `handle` in `src/router.ts`; `public/_headers` sets the security headers; `public/version.json` holds the release notes and is served at `/version.json`.
+
+- **Staff:** sign in with an e-mailed code; make a list from a **signed Voter List file** or from an **uploaded sheet**; make sessions; mark people present; close a session; download the sheet. "Check the sheet" shows the preview (who will be added, who is left out and why, and the refusal if the server would refuse the sheet); the button that makes the list stays off until a check of the same input has passed, and it sends exactly the request that was checked (an edit, a second check, a sign-out or a late answer while a check or the make is in flight leaves it off; a double press makes one list). Every other button sends to the list and session it was drawn for, and a late answer for another list or session is dropped. A Voter List file has no preview (there is no dry run for it): the page shows the server's plain answer, refusals included.
+- **Voters:** sign in on the list's link with an e-mailed code, see their own rows, and mark themselves present in an online session. A person on the file who may not attend is told the e-mail ID is not on the list.
+- **An uploaded list is always labelled** "Uploaded by the Organizer, not verified by a Voter List" (on the list picker, the head of the page, the upload form, the preview and the voter page). A list from a signed file says it was checked against its signature.
+- **Every value from outside goes in as text** (never as HTML); every write sends the header `x-att: 1`; the policy lets scripts come from this site and, only when a site key is set, from the free Cloudflare Turnstile box. The exact policy and what was tried are in `CHANGELOG.md` (0.14.0) and `SECURITY.md`.
+- **No terms yet.** The source's pages linked to a Terms page that this repo does not have. The links are gone until the owner writes terms or chooses where to link. There is no tick box and no "I agree" or "accept" button.
+- **Run it on a machine (test mode only, nothing is sent):** `bun run gen:vars` (fresh random local secrets into the ignored `.dev.vars`), then `bun run dev` and open `http://localhost:8787/attendance/`; the code that would be e-mailed shows on the page. To try a Voter List file, add `SNAPSHOT_PUBLIC_KEY=<the list's public key>` to `.dev.vars`. `bun run build:pages` copies `public/` to `dist/` and stops if any file holds secret-looking text. Deploying is manual and not done.
+- **Not here yet:** Hindi (A10), the version tests with the commit map (A11), cached public counts (A12), a screen for inviting co-organizers, the erase screen. Tested on a fake page and with the real router; not yet in a real browser, with real Turnstile or on Cloudflare.
 
 All test addresses are `@example.com` or `@sample.example`. All test parameter values are **test inputs, not law**; the worked examples (Australia-, Singapore-, Ireland-shaped) only show the *shape* of each case.
 
