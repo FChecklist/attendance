@@ -21,3 +21,6 @@ CREATE UNIQUE INDEX ux_memberships_one_organizer ON memberships(list_id) WHERE r
 CREATE TRIGGER trg_memberships_erased_ins BEFORE INSERT ON memberships
 WHEN (SELECT erased_at FROM att_lists WHERE id = NEW.list_id) IS NOT NULL
 BEGIN SELECT RAISE(ABORT, 'this list was erased'); END;
+CREATE TRIGGER trg_memberships_erased_upd BEFORE UPDATE ON memberships
+WHEN (SELECT erased_at FROM att_lists WHERE id = NEW.list_id) IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'this list was erased'); END;

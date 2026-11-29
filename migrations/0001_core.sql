@@ -6,7 +6,7 @@
 --     (and a session can never run on another list's snapshot)
 --   * marks, people, snapshots and sessions are append-only for their identity; the audit trail is append-only without exception
 --   * rows can be DELETED only when their list has been erased (att_lists.erased_at is set first, in the same batch). That is how the
---     Organizer erase (decision D6) works despite the append-only triggers; see src/erase.ts. An erased list accepts no new rows.
+--     Organizer erase (decision D6) works despite the append-only triggers; see src/erase.ts. An erased list accepts no new row with an address and no update onto it, on every table with a list_id except audit_entries (which holds no address); a row with list_id NULL is never refused.
 --   * the audit trail and the rate-limit keys hold no e-mail address (triggers below); names are kept out by what the code writes
 --   * INSERT OR REPLACE and UPDATE OR REPLACE cannot get round any of this. SQLite runs the DELETE triggers of a row removed by REPLACE
 --     only when PRAGMA recursive_triggers is ON, and it is OFF in bun:sqlite and in D1. Two layers close that:
@@ -129,6 +129,29 @@ CREATE TABLE mail_outbox (
   list_id    TEXT REFERENCES att_lists(id)
 );
 CREATE INDEX idx_mail_outbox_list ON mail_outbox(list_id);
+
+-- An erased list takes no new row with an address, and no row can be moved or changed onto it: BEFORE INSERT and BEFORE UPDATE triggers on every
+-- table that carries a list_id and holds an address (sessions, otp_codes, mail_outbox here; memberships in 0002; the att_* tables below).
+-- audit_entries is the one table that still accepts rows for an erased list: it holds no address (trigger below). A row with list_id NULL is never
+-- refused: a late mail without list_id cannot be tied to a list by the database.
+CREATE TRIGGER trg_sessions_erased_ins BEFORE INSERT ON sessions
+WHEN NEW.list_id IS NOT NULL AND (SELECT erased_at FROM att_lists WHERE id = NEW.list_id) IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'this list was erased'); END;
+CREATE TRIGGER trg_sessions_erased_upd BEFORE UPDATE ON sessions
+WHEN NEW.list_id IS NOT NULL AND (SELECT erased_at FROM att_lists WHERE id = NEW.list_id) IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'this list was erased'); END;
+CREATE TRIGGER trg_otp_codes_erased_ins BEFORE INSERT ON otp_codes
+WHEN NEW.list_id IS NOT NULL AND (SELECT erased_at FROM att_lists WHERE id = NEW.list_id) IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'this list was erased'); END;
+CREATE TRIGGER trg_otp_codes_erased_upd BEFORE UPDATE ON otp_codes
+WHEN NEW.list_id IS NOT NULL AND (SELECT erased_at FROM att_lists WHERE id = NEW.list_id) IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'this list was erased'); END;
+CREATE TRIGGER trg_mail_outbox_erased_ins BEFORE INSERT ON mail_outbox
+WHEN NEW.list_id IS NOT NULL AND (SELECT erased_at FROM att_lists WHERE id = NEW.list_id) IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'this list was erased'); END;
+CREATE TRIGGER trg_mail_outbox_erased_upd BEFORE UPDATE ON mail_outbox
+WHEN NEW.list_id IS NOT NULL AND (SELECT erased_at FROM att_lists WHERE id = NEW.list_id) IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'this list was erased'); END;
 
 -- ----------------------------------------------------------------------------------------------------------- audit trail
 -- One signed hash chain per list (eid = list_id), with Attendance's own SIGNING_KEY and PEPPER. Entries are never changed or deleted,
