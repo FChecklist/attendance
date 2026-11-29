@@ -1,6 +1,6 @@
 # KNOWLEDGE: attendance (Townhall Records)
 
-Version at the time of writing: 0.7.0 (see version.json; release date blank).
+Version at the time of writing: 0.8.0 (see version.json; release date blank).
 
 ## What it is
 A pure TypeScript library, with no route, storage or screen. Nothing here is deployed.
@@ -17,6 +17,9 @@ README.md has the full rules and CHANGELOG.md the history.
 - Exact arithmetic only (BigInt and fractions).
 - Rows are append-only. A principal present in person wins over their proxy.
 - The record's hashes can be guessed for small lists and are personal data.
+
+## Sheet reader (A3)
+`src/vendor/{csv,text,xlsx,importer,model}.ts` read an uploaded sheet the way Voter List does (see `src/vendor/VENDORED.md` and `VENDOR.lock` for every difference). The importer was cut: no Reason, Weight or Dues columns. `src/time.ts` has `localToMs`, `msToLocal`, `noContactDetails`. Nothing calls them yet (A8 does).
 
 ## Open
 - No route, storage or screen (README and CHANGELOG).

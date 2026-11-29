@@ -2,7 +2,7 @@
 
 Townhall Records: attendance product (separate repo).
 
-## AT-2: quorum service (not released; this package is version 0.7.0)
+## AT-2: quorum service (not released; this package is version 0.8.0)
 
 A small, pure TypeScript library that works out whether a meeting or election has **quorum**. It reads an eligibility snapshot (version 1 or 2), the list of people who are present, and the quorum values you give it, and returns the answer **together with its working**, as a canonical record with a hash that can be written in a log.
 
@@ -148,7 +148,7 @@ const q = computeQuorum({ snapshot: ctx.snapshot, present: p.present, params, ex
 - It does not revoke anything. Revoking a superseded proxy in the voter list is for you to do; it only tells you.
 - It does not check the snapshot signature (see above), and does not work out when a proxy expires: that is already done in the file.
 - It does not carry a limit on proxies per holder: the register's limit shows as the proxies in the file.
-- No release: version 0.7.0 has a blank release date in `version.json`.
+- No release: version 0.8.0 has a blank release date in `version.json`.
 
 ### Develop
 
