@@ -19,7 +19,7 @@ import { noControls } from "./attendance";
 import { signupOpen } from "./mode";
 import { isListedOrganizer, rateLimit } from "./auth";
 import { uid, type D1Stmt, type Env } from "./db";
-import { COUNTRY_TZ, ERR, ROSTER_WHY, UPLOAD_ERRORS, attendRefused, badCountry } from "./error-messages";
+import { COUNTRY_TZ, ERR, ROSTER_WHY, UPLOAD_ERRORS, attendRefusal, badCountry } from "./error-messages";
 import { HttpError } from "./errors";
 import { addressOf, personKey } from "./person";
 import { noContactDetails } from "./time";
@@ -94,7 +94,7 @@ export async function uploadRoster(env: Env, now: number, emailIn: string, input
   }
 
   const skipped = { noEmail: 0, noUnit: 0, badUnit: 0, noName: 0, duplicate: 0 };
-  const seen = new Set<string>(); const add: Add[] = []; let cannotAttend = 0;
+  const seen = new Map<string, { row: number; canAttend: boolean }>(); const add: Add[] = []; let cannotAttend = 0; const conflicts = new Set<number>();
   for (const r of parsed.rows) {
     if (!r.unitKey) { skipped.noUnit++; continue; }
     if (!goodUnit(r.unit)) { skipped.badUnit++; continue; }
@@ -102,22 +102,26 @@ export async function uploadRoster(env: Env, now: number, emailIn: string, input
     if (!address) { skipped.noEmail++; continue; }
     const name = cleanText(r.name);
     if (!name || name.length > 120) { skipped.noName++; continue; }
-    const k = r.unitKey + "|" + address; if (seen.has(k)) { skipped.duplicate++; continue; }
-    seen.add(k);
+    const k = r.unitKey + "|" + address; const prev = seen.get(k);
+    if (prev) { skipped.duplicate++; if (prev.canAttend !== r.canAttend) { conflicts.add(prev.row); conflicts.add(r.sourceRow ?? r.rowNo); } continue; }   // the same person twice with different answers: the upload is refused below
+    seen.set(k, { row: r.sourceRow ?? r.rowNo, canAttend: r.canAttend });
     const mobile = /^[0-9+() -]{1,20}$/.test(r.mobile) ? r.mobile : "";
     if (!r.canAttend) cannotAttend++;
     add.push({ unit: r.unit, unitKey: r.unitKey, name, mobile, email: address, canAttend: r.canAttend });
   }
+  // a restriction must not be lost: the real upload does not go ahead while one row says No and another row of the same person says Yes, while a value in "Allowed to attend" cannot be read
+  // (it would be taken as Yes), or while two columns both look like "Allowed to attend". The preview shows the same, and says it would be refused.
+  const conflictRows = [...conflicts].sort((a, b) => a - b);
+  const refusal = attendRefusal(parsed.badAttend, conflictRows, parsed.attendHeadings);
   const report = {
     read: parsed.rowsRead, willAdd: add.length, cannotAttend, skipped,
     why: ROSTER_WHY,
     problems: parsed.problems.slice(0, 50), unknownColumns: parsed.unknownColumns.slice(0, 20).map((c) => c.slice(0, 60)),
+    attendCheck: { unreadableRows: parsed.badAttend.slice(0, 50), conflictRows: conflictRows.slice(0, 50), headings: parsed.attendHeadings.slice(0, 10).map((h) => h.slice(0, 60)), wouldRefuse: refusal },
     sample: add.slice(0, 5).map((a) => ({ unit: a.unit, name: maskName(a.name), email: maskEmail(a.email) })),
   };
   if (input.dryRun === true) return { dryRun: true as const, ...report };
-  // a restriction must not fail open: a value in "Allowed to attend" the reader cannot read would be taken as Yes, so the real upload does not go ahead until it is corrected
-  // (the preview above still shows every problem; `badAttend` holds ALL the rows, while `problems` holds only the first 200 of every kind)
-  if (parsed.badAttend.length) throw new HttpError(400, attendRefused(parsed.badAttend), "bad_attend");
+  if (refusal) throw new HttpError(400, refusal, "bad_attend");   // `badAttend` holds ALL the unreadable rows, while `problems` holds only the first 200 of every kind
   if (!add.length) throw new HttpError(409, ERR.nothingNew, "nothing_new");
   if (add.length > MAX_PEOPLE) throw new HttpError(400, ERR.tooMany, "too_many");
   const own = await env.DB.prepare("SELECT COUNT(*) AS n FROM memberships WHERE email = ? AND status = 'active' AND role = 'organizer'").bind(email).first<{ n: number }>();

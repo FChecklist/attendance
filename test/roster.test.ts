@@ -529,7 +529,7 @@ describe("8. the rate limit, the audit lines, no mail, and an erased list", () =
     const mark = await h.call("POST", `/api/lists/${sid}/attendance/sessions/${aid}/mark`, { voterId: bharat }, jar); expect(mark.status).toBe(404); expect(mark.json.code).toBe("not_on_list");
   });
 
-  test("a value in 'Allowed to attend' the reader cannot read refuses the REAL upload with a plain message naming the rows; the preview still shows them; nothing is written; a restriction never fails open (audit fix)", async () => {
+  test("a value in 'Allowed to attend' the reader cannot read refuses the REAL upload with a plain message naming the rows; the preview still shows them; nothing is written (audit fix; the other ways a No can be lost are in test/attend-failclosed.test.ts)", async () => {
     const h = await makeHarness(); const jar = await h.staff("solo@sample.example");
     const text = "Flat / House / Member ID,Name,E-mail,Allowed to attend\nA-1,Asha Sample,asha@sample.example,Yes\nA-2,Bharat Sample,bharat@sample.example,not allowed\nA-3,Chitra Sample,chitra@sample.example,No\nA-4,Dev Sample,dev@sample.example,Nope\nA-5,Esha Sample,esha@sample.example,N/A\n";
     const pre = await upload(h, jar, { text, dryRun: true }); expect(pre.status).toBe(200);

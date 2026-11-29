@@ -6,8 +6,13 @@ import { MAX_CELL, MAX_ROWS } from "./csv";
 
 const td = new TextDecoder("utf-8");
 const te = new TextEncoder();
-const MAX_INFLATED = 30_000_000;
 const MAX_ZIP = 8_000_000;
+/** LOCAL PATCH (A8 fix round 2, audit B3): hard limits on the TOTAL work of reading one file, checked while reading. The source only capped each part at 30 MB. Each refusal has a plain message
+ *  (they are listed in src/error-messages.ts UPLOAD_ERRORS). A normal sheet of 6,000 rows with up to 66 columns is under every one of them; none was changed to make room for one. */
+export const LIMITS = { unpacked: 16_000_000, cells: 400_000, rows: 100_000, strings: 400_000, styles: 65_000, formats: 1000 } as const;
+const TOO_BIG = "This Excel file expands to an unreasonable size.";
+/** How many bytes of parts may still be unpacked for this file (all the parts read together, stored or deflated). */
+interface Budget { left: number }
 
 interface Entry { name: string; method: number; csize: number; usize: number; off: number }
 
@@ -40,14 +45,17 @@ async function inflateRaw(data: Uint8Array, cap: number): Promise<Uint8Array> {
   const out = new Uint8Array(total); let o = 0; for (const x of parts) { out.set(x, o); o += x.length; } return out;
 }
 
-async function readFile(b: Uint8Array, ents: Entry[], name: string): Promise<string | null> {
+async function readFile(b: Uint8Array, ents: Entry[], name: string, budget: Budget): Promise<string | null> {
   const ent = ents.find((x) => x.name === name); if (!ent) return null;
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   if (ent.off + 30 > b.length || dv.getUint32(ent.off, true) !== 0x04034b50) throw new Error("The Excel file is damaged.");
   const start = ent.off + 30 + dv.getUint16(ent.off + 26, true) + dv.getUint16(ent.off + 28, true);
   const raw = b.subarray(start, start + ent.csize);
-  if (ent.method === 0) return td.decode(raw);
-  if (ent.method === 8) { if (ent.usize > MAX_INFLATED) throw new Error("This Excel file expands to an unreasonable size."); return td.decode(await inflateRaw(raw, MAX_INFLATED)); }
+  if (ent.method === 0) { if (raw.length > budget.left) throw new Error(TOO_BIG); budget.left -= raw.length; return td.decode(raw); }
+  if (ent.method === 8) {
+    if (ent.usize > budget.left) throw new Error(TOO_BIG);
+    const out = await inflateRaw(raw, budget.left); budget.left -= out.length; return td.decode(out);
+  }
   throw new Error("This Excel file uses a compression this reader does not know.");
 }
 
@@ -134,22 +142,34 @@ function bareFormat(code: string): string {
   }
   return out;
 }
+const MSG_FORMATS = "This Excel file has more than 1,000 number formats. Please save it again without the extra formatting.";
+const MSG_STYLES = "This Excel file has more than 65,000 cell styles. Please save it again without the extra formatting.";
 const colIndex = (ref: string) => { let n = 0; for (const ch of ref.replace(/[^A-Z]/gi, "").toUpperCase()) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
 const BUILTIN_DATE = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
 
+/** Whether a number format makes a date. Decided ONCE per format id (a style sheet may have 65,000 styles that all use one format). */
+const isDateFormat = (id: number, custom: Map<number, string>, memo: Map<number, boolean>): boolean => {
+  const known = memo.get(id); if (known !== undefined) return known;
+  const code = custom.get(id);
+  const yes = BUILTIN_DATE.has(id) || (code !== undefined && /[dmyh]/i.test(bareFormat(code)) && !/^(0|#)/.test(code));
+  memo.set(id, yes); return yes;
+};
+
 function dateStyles(styles: string | null): Set<number> {
   const out = new Set<number>(); if (!styles) return out;
-  const custom = new Map<number, string>();
+  const custom = new Map<number, string>(); let formats = 0;
   for (const attrs of openTags(styles, "numFmt")) {
+    if (++formats > LIMITS.formats) throw new Error(MSG_FORMATS);
     const id = /numFmtId="(\d+)"/.exec(attrs)?.[1], fc = /formatCode="([^"]*)"/.exec(attrs)?.[1];
     if (id !== undefined && fc !== undefined) custom.set(+id, cut(unesc(fc.slice(0, RAW_CAP))));   // a real format code is a few dozen characters
   }
   const xfs = region(styles, "cellXfs");
-  let i = 0;
+  const memo = new Map<number, boolean>();
+  let i = 0, seen = 0;
   for (const attrs of openTags(xfs, "xf")) {
+    if (++seen > LIMITS.styles) throw new Error(MSG_STYLES);
     const idText = /numFmtId="(\d+)"/.exec(attrs)?.[1]; if (idText === undefined) continue;   // an <xf> with no numFmtId is not counted (the source's pattern did not match it either)
-    const id = +idText; const code = custom.get(id);
-    if (BUILTIN_DATE.has(id) || (code !== undefined && /[dmyh]/i.test(bareFormat(code)) && !/^(0|#)/.test(code))) out.add(i);
+    if (isDateFormat(+idText, custom, memo)) out.add(i);
     i++;
   }
   return out;
@@ -157,15 +177,19 @@ function dateStyles(styles: string | null): Set<number> {
 const serialToIso = (n: number) => { const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(n) * 86400000); return `${String(d.getUTCFullYear()).padStart(4, "0")}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`; };
 
 /** The first worksheet of an .xlsx as rows of strings (blank cells are ""). Dates come back as YYYY-MM-DD. */
+/** LOCAL PATCH (A8 fix round 2, audit B4): the cells of a table returned by `readXlsx` that could not be read (key "row index:column index", from 0): an error cell, a formula with no saved value,
+ *  a shared string that is not there. They are "" in the table; the importer treats one in the "Allowed to attend" column as unreadable (the upload is refused) instead of as Yes. */
+export const unreadableCells = new WeakMap<string[][], Set<string>>();
+
 export async function readXlsx(bytes: Uint8Array): Promise<string[][]> {
   if (bytes.length > MAX_ZIP) throw new Error("This Excel file is larger than 8 MB. Please split the list.");
-  const ents = readEntries(bytes);
-  const wb = await readFile(bytes, ents, "xl/workbook.xml");
+  const ents = readEntries(bytes); const budget: Budget = { left: LIMITS.unpacked };
+  const wb = await readFile(bytes, ents, "xl/workbook.xml", budget);
   if (!wb) throw new Error("This does not look like an Excel (.xlsx) file.");
   let target = "xl/worksheets/sheet1.xml";
   let first: string | undefined;
   for (const attrs of openTags(wb, "sheet")) { const id = /r:id="([^"]+)"/.exec(attrs)?.[1]; if (id !== undefined) { first = id.slice(0, MAX_CELL); break; } }
-  const rels = await readFile(bytes, ents, "xl/_rels/workbook.xml.rels");
+  const rels = await readFile(bytes, ents, "xl/_rels/workbook.xml.rels", budget);
   if (first && rels) {
     // a plain text search for Id="..." (the source put the id into a regular expression unescaped, so an id such as (a+)+$ could make it run for ever)
     const want = `Id="${first}"`;
@@ -173,26 +197,30 @@ export async function readXlsx(bytes: Uint8Array): Promise<string[][]> {
       if (attrs.includes(want)) { const t = /Target="([^"]+)"/.exec(attrs)?.[1]; if (t) target = t.startsWith("/") ? t.slice(1) : "xl/" + t.replace(/^\.\//, ""); }
     }
   }
-  const sheet = await readFile(bytes, ents, target);
+  const sheet = await readFile(bytes, ents, target, budget);
   if (!sheet) throw new Error("The first sheet of the Excel file could not be found.");
   const sst: string[] = [];
-  const sstXml = await readFile(bytes, ents, "xl/sharedStrings.xml");
-  if (sstXml) for (const si of tags(sstXml, "si", false)) sst.push(textOf(si.inner!));
-  const dates = dateStyles(await readFile(bytes, ents, "xl/styles.xml"));
-  const rows: string[][] = [];
+  const sstXml = await readFile(bytes, ents, "xl/sharedStrings.xml", budget);
+  if (sstXml) for (const si of tags(sstXml, "si", false)) { if (sst.length >= LIMITS.strings) throw new Error("This Excel file has more than 400,000 shared strings. Please split the list."); sst.push(textOf(si.inner!)); }
+  const dates = dateStyles(await readFile(bytes, ents, "xl/styles.xml", budget));
+  const rows: string[][] = []; const bad = new Set<string>(); unreadableCells.set(rows, bad);
+  let nRows = 0, nCells = 0;
   for (const rm of tags(sheet, "row", true)) {
+    if (++nRows > LIMITS.rows) throw new Error("This Excel file has more than 100,000 rows. Please split the list.");
     const rn = +(/\br="(\d+)"/.exec(rm.attrs)?.[1] ?? rows.length + 1);
     if (rn > MAX_ROWS + 60) throw new Error(`More than ${MAX_ROWS} rows. Please split the list.`);
     const cells: string[] = [];
     for (const cm of tags(rm.inner ?? "", "c", true)) {
+      if (++nCells > LIMITS.cells) throw new Error("This Excel file has more than 400,000 cells. Please split the list.");
       const attrs = cm.attrs, inner = cm.inner ?? "";
       const ref = /\br="([A-Z]+\d+)"/.exec(attrs)?.[1]; const t = /\bt="([^"]+)"/.exec(attrs)?.[1] ?? "n"; const s = /\bs="(\d+)"/.exec(attrs)?.[1];
       const v = valueOf(inner);
-      let val = "";
-      if (t === "s") val = sst[+(v ?? -1)] ?? "";
+      let val = "", unreadable = false;
+      if (t === "s") { const x = v === undefined || !/^\d+$/.test(v.trim()) ? undefined : sst[+v]; if (x === undefined) unreadable = true; val = x ?? ""; }
       else if (t === "inlineStr") val = textOf(inner);
       else if (t === "b") val = v === "1" ? "TRUE" : "FALSE";
-      else if (t === "e") val = "";
+      else if (t === "e") { val = ""; unreadable = true; }
+      else if (v === undefined && nextOpen(inner, "f", 0) >= 0) unreadable = true;   // a formula with no saved result
       else if (v !== undefined) {
         val = cut(unesc(v));
         if (t === "n" && s !== undefined && dates.has(+s) && /^\d+(\.\d+)?$/.test(val)) val = serialToIso(parseFloat(val));
@@ -200,6 +228,7 @@ export async function readXlsx(bytes: Uint8Array): Promise<string[][]> {
       val = cut(val);
       const ci = ref ? colIndex(ref) : cells.length;
       if (ci > 60) continue;
+      if (unreadable) bad.add(`${rn - 1}:${ci}`);
       while (cells.length < ci) cells.push("");
       cells[ci] = val;
     }

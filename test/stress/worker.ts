@@ -10,10 +10,10 @@ import { MAX_TEXT_BYTES, toCsv } from "../../src/vendor/csv";
 const te = new TextEncoder();
 const IN = { country: "India", ruleCode: 1 };
 const HEAD = "Flat / House / Member ID,Name,Mobile,E-mail\n";
-const FILL = 29_900_000;   // a little under the 30 MB the reader will inflate
+const FILL = 15_900_000;   // a little under the 16 MB the reader will unpack (A8 fix round 2: all the parts of one file together)
 const rep = (s: string, bytes: number) => s.repeat(Math.max(1, Math.floor(bytes / s.length)));
 
-/** A zip whose entries are really deflated (a 30 MB sheet is a few kB of zip). */
+/** A zip whose entries are really deflated (a 16 MB sheet is a few kB of zip). */
 function deflateZip(files: Array<[string, string]>): Uint8Array {
   const u16 = (v: number) => [v & 255, (v >> 8) & 255], u32 = (v: number) => [v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >>> 24) & 255];
   const parts: Uint8Array[] = [], central: number[] = []; let off = 0;
@@ -67,6 +67,33 @@ jobs["xlsx: 6,000 normal rows (the normal case)"] = () => {
   const rows = [HDR_ROW]; for (let i = 0; i < 6000; i++) rows.push(`<row r="${i + 2}">${istr(`A${i + 2}`, `A-${i}`)}${istr(`B${i + 2}`, `Person ${i}`)}${istr(`C${i + 2}`, `p${i}@sample.example`)}</row>`);
   const z = xlsx(sheetOf(rows.join(""))); return () => parseUpload({ format: "xlsx", bytes: z }, IN);
 };
+// ---- A8 fix round 2 (audit B3): the WORST FILES THAT ARE ACCEPTED, with every part together (each limit used up to its end, 16 MB unpacked in all).
+const xfs = (n: number, ids: number[]) => Array.from({ length: n }, (_, i) => `<xf numFmtId="${ids[i % ids.length]}"/>`).join("");
+const fmts = (code: string, n = 1000) => Array.from({ length: n }, (_, i) => `<numFmt numFmtId="${200 + i}" formatCode="${code}"/>`).join("");
+const ids1000 = Array.from({ length: 1000 }, (_, i) => 200 + i);
+const styleSheet = (code: string, nXf = 65_000) => `<styleSheet><numFmts>${fmts(code)}</numFmts><cellXfs>${xfs(nXf, ids1000)}</cellXfs></styleSheet>`;
+addXlsx("worst accepted: 65,000 styles over 1,000 number formats of 200 characters (x)", () => xlsx(sheetOf(HDR_ROW), ["xl/styles.xml", styleSheet("x".repeat(200))]));
+addXlsx("worst accepted: 65,000 styles over 1,000 number formats of 150 open brackets", () => xlsx(sheetOf(HDR_ROW), ["xl/styles.xml", styleSheet("[".repeat(150))]));
+addXlsx("worst accepted: 65,000 styles with ONE number format of 200 characters (the round 2 audit file, cut to the limit)", () => xlsx(sheetOf(HDR_ROW), ["xl/styles.xml", `<styleSheet><numFmts><numFmt numFmtId="9" formatCode="${"x".repeat(200)}"/></numFmts><cellXfs>${'<xf numFmtId="9"/>'.repeat(65_000)}</cellXfs></styleSheet>`]));
+addXlsx("worst accepted: 400,000 inline-string cells (66 to a row)", () => {
+  const cell = `<c t="inlineStr"><is><t>a</t></is></c>`; const rows: string[] = [HDR_ROW];
+  for (let r = 2; r <= 6060; r++) rows.push(`<row r="${r}">${cell.repeat(66)}</row>`);
+  return xlsx(sheetOf(rows.join("")));
+});
+addXlsx("worst accepted: 400,000 date-styled numeric cells", () => xlsx(sheetOf(`<row r="1">${'<c s="1"><v>45000</v></c>'.repeat(400_000)}</row>`), ["xl/styles.xml", '<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>']));
+addXlsx("worst accepted: 400,000 shared strings with phonetic hints", () => xlsx(sheetOf(HDR_ROW), ["xl/sharedStrings.xml", `<sst>${"<si><t>x</t><rPh><t>y</t></rPh></si>".repeat(400_000)}</sst>`]));
+addXlsx("worst accepted: 400,000 empty shared strings and 400,000 cells reading them", () => xlsx(sheetOf(`<row r="1">${'<c t="s"><v>0</v></c>'.repeat(400_000)}</row>`), ["xl/sharedStrings.xml", `<sst>${"<si></si>".repeat(400_000)}</sst>`]));
+addXlsx("worst accepted: 100,000 rows", () => xlsx(sheetOf('<row r="1"><c r="A1"><v>1</v></c></row>'.repeat(100_000))));
+addXlsx("worst accepted: ALL parts at their limits together (65,000 styles, 1,000 formats, 400,000 strings, as many cells as fit in 16 MB)", () => {
+  const styles = styleSheet("x".repeat(200)); const sst = `<sst>${"<si><t>x</t></si>".repeat(400_000)}</sst>`;
+  const room = FILL - styles.length - sst.length - 3000; const cell = '<c t="s" s="1"><v>7</v></c>';
+  return xlsx(sheetOf(`<row r="1">${cell.repeat(Math.min(400_000, Math.floor(room / cell.length)))}</row>`), ["xl/styles.xml", styles], ["xl/sharedStrings.xml", sst]);
+});
+jobs["worst accepted: 6,000 rows with 200-character cells, through the importer (about 16 MB unpacked)"] = () => {
+  const t = "Z".repeat(200); const rows = [HDR_ROW];
+  for (let r = 2; r <= 6000; r++) rows.push(`<row r="${r}">${istr(`A${r}`, "A-" + r)}${istr(`B${r}`, t)}${istr(`C${r}`, `p${r}@sample.example`)}${istr(`D${r}`, t)}${istr(`E${r}`, t)}${istr(`F${r}`, t)}${istr(`G${r}`, t)}</row>`);
+  const z = xlsx(sheetOf(rows.join(""))); return () => parseUpload({ format: "xlsx", bytes: z }, IN);
+};
 // ---- csv and paste at the 3 MB limit
 const N = MAX_TEXT_BYTES - 200;
 addText("text: e-mail cell of 3 million dots, then a letter", () => `${HEAD}A-1,Asha,9000000201,"${rep(".", N)}x"\n`);
@@ -99,4 +126,4 @@ const run = make();
 const t0 = performance.now();
 let outcome = "ok";
 try { await run(); } catch (e) { outcome = "refused: " + String((e as Error).message).slice(0, 80); }
-console.log(JSON.stringify({ ms: Math.round(performance.now() - t0), outcome }));
+console.log(JSON.stringify({ ms: Math.round(performance.now() - t0), outcome, rssMB: Math.round(process.resourceUsage().maxRSS / 1e3) }));
