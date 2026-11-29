@@ -3,9 +3,9 @@
 ## 0.6.1 audit follow-ups of AT-3 (not released; release date blank)
 
 - **Record binds who was counted:** two different confirmed proxies of equal weight used to give the same hash. `working` now has `countedHash` (sha256 of the exact counted people and each counted principal with the holder it was counted for, each e-mail ID hashed; no address in the record; order does not matter), `countedOwn` and `countedProxies`. README says these hashes can be guessed for small lists and are personal data.
-- **Proxy row mode:** a proxy row's mode must agree with the holder's own row. In person proxy row with a remote-only holder is refused; a remote proxy row whose holder is later in person is corrected to in person in `effectiveRows`. We chose this because the second case is a normal sequence and refusing it would block check-in, while the first cannot come from this library.
+- **Proxy row mode:** a proxy row takes the mode of the holder's own recorded row, when appending and when reading stored rows, so a proxy is never counted more favourably than its holder. Nothing is refused for this: an in-person proxy row with a remote holder (which `confirmCheckIn` could produce when a remote holder asked for in person with `self: false`) is read as remote, and a remote proxy row whose holder is later in person is read as in person. A remote holder who asks for in person without confirming themself stays remote, with a plain message; their in-person presence is recorded only when they confirm self.
 - README: only the quorum figure is authoritative, not a sum of effective rows (shared units, holder without own row, cap).
-- Tests: `test/audit-r2.test.ts` (4 of its 8 tests fail without the fix).
+- Tests: `test/audit-r2.test.ts` (tests for the mode rule fail without the fix; the holder-binding test fails if `heldBy` is removed from `countedHash`).
 
 
 ## 0.6.0 fix before audit (still not released)

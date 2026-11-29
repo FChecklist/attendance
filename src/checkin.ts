@@ -170,18 +170,15 @@ function readRows(raw: readonly unknown[], snap: Snapshot, byEmail: Map<string, 
     else if (own.get(row.emailId)?.mode === "in_person") superseded.push(row);
     else active.push(row);
   }
-  // A proxy row's mode must agree with the holder's own recorded row (the holder is the one attending). A remote holder cannot have an
-  // in-person proxy row (rows are made with the holder's mode, which never goes down): that is refused. A remote proxy row whose holder is
-  // now in person is normal (the holder checked in in person later), so it is corrected to in person. A holder with no own row is left alone.
-  const modeProblems: Problem[] = [];
+  // A proxy row takes the mode of the holder's own recorded row (the holder is the one attending), so a proxy is never counted more
+  // favourably than its holder. This is a correction, never a refusal: an in-person proxy row whose holder is only recorded as remote is read
+  // as remote; a remote proxy row whose holder is now in person is read as in person. A holder with no own row is left alone (presentFromRows
+  // warns, and a quorum does not count that proxy).
   const agreed = (row: AttendanceRow): AttendanceRow => {
     const h = own.get(row.heldBy!);
-    if (!h || h.mode === row.mode) return row;
-    if (row.mode === "in_person") { modeProblems.push({ field: "rows", message: `A row for ${row.emailId} says the proxy was checked in in person, but ${row.heldBy}, who holds it, is recorded as remote. The rows disagree, so we have not used them.` }); return row; }
-    return { ...row, mode: "in_person" };
+    return !h || h.mode === row.mode ? row : { ...row, mode: h.mode };
   };
   for (const list of [active, superseded, ended]) list.forEach((r, i) => { list[i] = agreed(r); });
-  if (modeProblems.length) return refused(modeProblems);
   const proxyBy = new Map<string, AttendanceRow>();
   for (const row of active) {
     if (proxyBy.has(row.emailId)) {
@@ -301,7 +298,9 @@ export function confirmCheckIn(input: ConfirmInput): ConfirmOutcome {
 
   const me = c.byEmail.get(c.holder)!;
   const existing = c.rows.own.get(c.holder);
-  const resultingMode: CheckInMode = existing?.mode === "in_person" || input.mode === "in_person" ? "in_person" : "remote";
+  // The proxy rows get the holder's own mode once this call is applied. A holder recorded remote who asks for in person but does NOT confirm
+  // themself (self: false) stays remote: their own in-person presence is recorded only when they confirm self. We say so in a message.
+  const resultingMode: CheckInMode = existing?.mode === "in_person" ? "in_person" : cf.self ? input.mode : existing?.mode ?? input.mode;
   const newRows: AttendanceRow[] = [];
   const already: { emailId: string; viaProxy: boolean }[] = [];
   const messages: string[] = [];
@@ -310,6 +309,9 @@ export function confirmCheckIn(input: ConfirmInput): ConfirmOutcome {
       newRows.push({ eventId: c.eventId, emailId: c.holder, mode: input.mode, viaProxy: false, heldBy: null, unit: me.unit, weightMilli: me.weightMilli });
       messages.push(existing ? "You are now recorded as here in person." : "You are checked in.");
     } else { already.push({ emailId: c.holder, viaProxy: false }); messages.push("You were already checked in, so nothing new was recorded for you."); }
+  }
+  if (!cf.self && input.mode === "in_person" && existing?.mode === "remote") {
+    messages.push("You are recorded as remote and you did not confirm yourself, so your own attendance is unchanged and the proxies are recorded as remote. To be recorded as here in person, check in again with yourself included.");
   }
   for (const e of [...wanted].sort(byText)) {
     const o = offered.get(e)!;
