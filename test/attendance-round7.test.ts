@@ -2,13 +2,15 @@
 //   1 the public session list shows no title or place for a Voter List link
 //   2 one e-mail ID marks one person in a session, even on several flats
 //   3 the co-organizer's view (CSV, find box, view label)
-// Sections 4 and 5 (Hindi, my/your words) are A10. The page tests of section 3, all of section 6 and the voter page header were added in A9 (at the end of this file). See TEST-MAP.md. Assertions are the source's; what changed is the set-up (the harness
+// Sections 4 and 5 (Hindi, my/your words) are A10 (written at the end of this slice: see the notes above each). The page tests of section 3, all of section 6 and the voter page header were added in A9 (at the end of this file). See TEST-MAP.md. Assertions are the source's; what changed is the set-up (the harness
 // stands in for the Voter List), the column names, and the cases that A6 or the schema made impossible (said where they are).
 import { describe, expect, test } from "bun:test";
 import * as EM from "../src/error-messages";
 import { zipStored } from "../src/vendor/zip";
 import { enrolVoter, keyOf, makeHarness, newList, SEED, waiting } from "./harness";
-import { callLiterals, possessivesIn, read, sentences } from "./scan";
+import { ALLOWED_SENTENCE, callLiterals, pageTexts, possessivesIn, read, sentences, stringLiterals } from "./scan";
+import { CONSENT_ANY, HI_CONSENT, HI_POSSESSIVE, hasHindi, hi, hindiConsentHits, hindiOf, reviewBlocks } from "./hindi-helpers";
+import { PAGES_HTML, PAGES_JSON, SCANNED_CODE } from "./wording-files";
 import { FULL_LINE, LIMITED_LINE, LOAD_FAILED, MANY_FLATS_LINE, TRY_AGAIN, httpErr, retryButtons, runPage, tick } from "./page-run";
 
 // ------------------------------------------------------------------------------------------------------------------ a list with one e-mail ID on two flats
@@ -218,10 +220,154 @@ describe("3. the co-organizer's view: CSV, find box and the page", () => {
   // (the four tests that run the page on a fake page were added in A9: see "3. the co-organizer's view: the page" at the end of this file)
 });
 
-// ------------------------------------------------------------------------------------------------------------------ 4 (the one test of block 4 that needs the roster upload)
-// The Hindi half of this test (hasHindi, hi.js) is A10: public/assets/lang/hi.js is not in this repo yet. What is kept here is every English assertion.
-describe("4. Hindi for the texts the server builds (the part that reads a sheet)", () => {
-  test("a fault inside the sheet reader or the decoder shows That file could not be read, never its own words; the reader's own messages still show", async () => {
+// ------------------------------------------------------------------------------------------------------------------ 4
+// A10: the whole of section 4, with the Hindi file (public/assets/lang/hi.js). The helpers that read the file and scan it for consent words moved to test/hindi-helpers.ts (the source wrote them in this file).
+// Changed from the source (TEST-MAP.md): the "reviewed, not a consent line" exemption list is gone (none of those Voter List lines is in this file; the scan runs with no exemption);
+// the files the messages are read from are this repo's (src/vendor/importer.ts, xlsx.ts, csv.ts; auth.ts; audit.ts; router.ts for the entry point); and a new test reads EVERY file that builds a message for the pages.
+/** The page texts this round adds (the pages are checked against these exact words in the tests above and below). */
+const PAGE_TEXTS_ADDED = [LIMITED_LINE, FULL_LINE, MANY_FLATS_LINE, LOAD_FAILED, TRY_AGAIN];
+/** Messages that were built in other files (the sign-in code and the signed log) and had no Hindi line. */
+const CODE_LIMIT_HOUR = "Several codes were sent to this e-mail ID already. Please check the inbox (and the spam folder), or try again in an hour.";
+const CODE_LIMIT_DAY = "This e-mail ID has had all its codes for today. Please try again tomorrow.";
+const CONFLICT = "Someone else changed this at the same moment. Please look again and try once more.";
+/** The files that build a message a person can meet on the pages or in an answer to them, one by one (a file that is not here is not scanned: the list is pinned by a test below). */
+const MESSAGE_FILES = ["src/attendance.ts", "src/audit.ts", "src/auth.ts", "src/intake.ts", "src/mail.ts", "src/roster.ts", "src/router.ts", "src/snapshot.ts", "src/team.ts", "src/time.ts", "src/vendor/csv.ts", "src/vendor/importer.ts", "src/vendor/xlsx.ts"] as const;
+/** Sentence-like literals that are not for a page: SQL that ends in a question mark, and the how-to text written INTO the template file. */
+const NOT_A_MESSAGE = (s: string) => /^(SELECT|INSERT|UPDATE|DELETE) /.test(s) || /^HOW TO FILL:/.test(s);
+/** A message with a value inside, written for a sample value: a ${...} becomes 7 (the number patterns take it; so do the ones that take any text). */
+const withSample = (s: string) => s.replace(/\$\{[^}]*\}/g, "7");
+
+describe("4. Hindi for the texts the server builds", () => {
+  test("the one list of server-built texts holds the modes, the upload reasons, the country names and every message, and each has Hindi", () => {
+    const texts = EM.SERVER_TEXTS as readonly string[];
+    expect(Array.isArray(texts)).toBe(true);
+    for (const t of [...Object.values(EM.MODE_WORDS), ...Object.values(EM.ROSTER_WHY), ...Object.keys(EM.COUNTRY_TZ), ...EM.UPLOAD_ERRORS, ...EM.NO_CONTACT, ...EM.ERROR_MESSAGES]) expect(texts, t).toContain(t);
+    expect(texts.length).toBeGreaterThan(80);
+    expect(texts.filter((t) => !hasHindi(t))).toEqual([]);
+  });
+
+  test("the mode texts the session views carry (modeText) are the ones in the list, each with its own Hindi", async () => {
+    const s = await society();
+    for (const mode of ["in_person", "online", "offline"] as const) {
+      const made = await mk(s, mode); expect(made.json.session.modeText).toBe(EM.MODE_WORDS[mode]);
+      expect(hasHindi(EM.MODE_WORDS[mode]), mode).toBe(true); expect(hindiOf(EM.MODE_WORDS[mode])).toMatch(/[ऀ-ॿ]/);
+    }
+  });
+
+  test("a server message that is built in another file cannot slip in without Hindi: upload errors, code limits, conflicts, guards", () => {
+    const upload = ["src/vendor/importer.ts", "src/vendor/xlsx.ts", "src/vendor/csv.ts"].flatMap((f) => sentences(callLiterals(read(f), /new Error/, true)));
+    expect(upload.length).toBeGreaterThan(10);
+    for (const m of upload) { expect(EM.SERVER_TEXTS, m).toContain(m); expect(hasHindi(m), m).toBe(true); }
+    const limits = sentences(callLiterals(read("src/auth.ts"), /rateLimit/)); expect(limits).toEqual([]);   // changed: this repo's rateLimit calls take their words from two names (tooMany, tooManyToday), checked on the next line
+    const authSentences = sentences(stringLiterals(read("src/auth.ts"))); expect(authSentences).toEqual(expect.arrayContaining([CODE_LIMIT_HOUR, CODE_LIMIT_DAY]));
+    const signedLog = sentences(callLiterals(read("src/audit.ts"), /new HttpError/)); expect(signedLog).toContain(CONFLICT);
+    for (const m of [CODE_LIMIT_HOUR, CODE_LIMIT_DAY, ...signedLog]) { expect(EM.SERVER_TEXTS, m).toContain(m); expect(hasHindi(m), m).toBe(true); }
+    // the entry point builds a message itself (not through HttpError): a failure on our side, which the retry screen shows
+    const own = sentences(callLiterals(read("src/router.ts"), /json/)); expect(own).toContain(EM.ERROR_MESSAGES.find((m) => m.startsWith("Something went wrong on our side"))!);
+    for (const m of own) { expect(EM.SERVER_TEXTS, m).toContain(m); expect(hasHindi(m), m).toBe(true); }
+  });
+
+  test("EVERY sentence that the files which build messages write has Hindi: the signed file coming in (intake, snapshot), team, sign-in, mail, upload and the sheet reader (new in A10; with a value inside, the Hindi is a pattern)", () => {
+    expect(MESSAGE_FILES.length).toBe(13);
+    const found: string[] = []; const missing: string[] = [];
+    for (const f of MESSAGE_FILES) {
+      for (const raw of sentences(stringLiterals(read(f), true))) {
+        if (NOT_A_MESSAGE(raw)) continue;
+        // the one message with a word chosen by the caller (the title, the place, the name) has its own pattern
+        const candidates = /^Please do not write phone numbers/.test(raw) ? EM.NO_CONTACT : [withSample(raw)];
+        for (const m of candidates) { found.push(m); if (!hasHindi(m)) missing.push(f + ": " + m); }
+      }
+    }
+    expect(found.length).toBeGreaterThan(110);
+    expect(missing).toEqual([]);
+    // the five messages that are built from values by a function (the refusal for "Allowed to attend") are checked with real values in the next test
+  });
+
+  test("the refusal of an upload for 'Allowed to attend' has Hindi for every sentence it can be made of, with one row or many, and says nothing in English", () => {
+    const samples: [number[], number[], string[]][] = [
+      [[3], [], []], [[3, 4, 5], [], []], [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], [], []], [[], [7, 9], []], [[], [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], []],
+      [[], [], ["Allowed to attend", "Attend ok"]], [[2], [5, 6], ["Allowed to attend", "Attend ok", "Can attend", "Attendance allowed", "fifth"]], [[40, 41], [3, 4], ["A", "B"]],
+    ];
+    for (const [u, c, h] of samples) {
+      const en = EM.attendRefusal(u, c, h)!; expect(typeof en, JSON.stringify([u, c, h])).toBe("string");
+      expect(hasHindi(en), en).toBe(true);
+      const out = hindiOf(en);
+      expect(out, en).toMatch(/[ऀ-ॿ]/); expect(out, en).not.toBe(en);
+      expect(/undefined|NaN|\[object|\$\{/.test(out), out).toBe(false);
+      expect(/[A-Za-z]{4,}/.test(out.replace(/Allowed to attend|Attend ok|Can attend|Attendance allowed|fifth|Yes|No|Excel/g, "")), "English left in: " + out).toBe(false);
+      // the row numbers and the heading names are in the Hindi, as given
+      for (const n of [...u.slice(0, 10), ...c.slice(0, 10)]) expect(out, String(n)).toContain(String(n));
+      if (u.length > 10) expect(out).toContain("और " + (u.length - 10) + " अन्य");
+      expect(HI_CONSENT.test(out), out).toBe(false);
+    }
+    expect(EM.attendRefusal([], [], [])).toBeNull();
+    // a changed English sentence is not matched, so it shows in English (never a raw key)
+    expect(hasHindi(EM.attendRefusal([3], [], [])!.replace("Please correct it.", "Please fix it."))).toBe(false);
+  });
+
+  test("the messages a person meets when a title, place or list name holds a phone number have Hindi", async () => {
+    const s = await society(); const post = (b: object) => s.h.call("POST", `/api/lists/${s.sid}/attendance/sessions`, { startsAt: "2026-12-05T18:00", mode: "online", title: "Meeting", ...b }, s.jar);
+    const bad = [(await post({ title: "Call 9876543210" })).json.error, (await post({ place: "Ring 9876543210" })).json.error];
+    const jar = await s.h.staff("solo@sample.example");
+    bad.push((await s.h.call("POST", "/api/attendance/rosters", { title: "List 9876543210", format: "paste", text: "x" }, jar)).json.error);
+    expect(bad).toEqual(["the title", "the place", "the name"].map((w) => `Please do not write phone numbers or e-mail IDs in ${w}.`));
+    for (const m of bad) { expect(EM.SERVER_TEXTS, m).toContain(m); expect(hasHindi(m), m).toBe(true); }
+  });
+
+  test("the count in the sessions table (3 of 10) and the country names show in Hindi", () => {
+    expect(hindiOf("3 of 10")).toBe("10 में से 3");
+    for (const c of Object.keys(EM.COUNTRY_TZ)) { expect(hasHindi(c), c).toBe(true); expect(hindiOf(c)).toMatch(/[ऀ-ॿ]/); }
+  });
+
+  test("the Hindi is real Hindi, not the English again", () => {
+    for (const t of EM.SERVER_TEXTS as readonly string[]) if (!/^(Excel|CSV)$/.test(t)) { const h = hindiOf(t); expect(h, t).not.toBe(t); expect(h, t).toMatch(/[ऀ-ॿ]/); }
+    for (const t of PAGE_TEXTS_ADDED) { expect(hasHindi(t), t).toBe(true); expect(hindiOf(t)).toMatch(/[ऀ-ॿ]/); }
+  });
+
+  test("no Hindi on a consent line: none of the added lines is about the Terms, agreeing, accepting, rules or permission, and the notice still has none", () => {
+    const added = [...PAGE_TEXTS_ADDED, ...(EM.SERVER_TEXTS as readonly string[])];
+    for (const t of added) { expect(/terms|agree|accept|consent|By pressing/i.test(t), t).toBe(false); expect(HI_CONSENT.test(hindiOf(t)), t).toBe(false); }
+    for (const t of ["By pressing Mark present, the entry is recorded under the", "By pressing Mark present, this e-mail ID is recorded as present under the", "Terms and Conditions",
+      "Pressing Mark present records the entry in the signed log.", "Pressing Mark present records this e-mail ID as present in this session."]) expect(hasHindi(t), t).toBe(false);
+  });
+
+  test("the Hindi consent scan catches each of its words: a Hindi line with any one of them fails the scan", () => {
+    const words = ["सहमति", "सहमत", "शर्तें", "नियम", "स्वीकार", "अनुमति"]; // consent, agree, conditions, rule, accept, permission
+    for (const w of words) {
+      expect(HI_CONSENT.test(w), w).toBe(true);
+      expect(hindiConsentHits({ words: { "A plain English line": `यह एक सीधी पंक्ति है, इसमें ${w} है।` }, patterns: [] }), w).toEqual(["A plain English line"]); // in a value
+      expect(hindiConsentHits({ words: { [`Hindi key ${w}`]: "A plain value" }, patterns: [] }), w).toEqual([`Hindi key ${w}`]); // in a key
+      const writes = new Function("x", `return "कुछ ${w} " + x;`) as (x: string) => string; // the word is in the function's own text, as in hi.js
+      expect(hindiConsentHits({ words: {}, patterns: [[/^Some (.+)$/, writes]] }), w).toEqual(["/^Some (.+)$/"]); // in what a pattern writes
+    }
+    // planted: a pattern whose source text holds no consent word but whose output does (built from pieces and a table); the old source-text scan misses it, the executing scan finds it
+    const table: Record<string, string> = { a: "सह" + "मति" };
+    const planted = (x: string) => ["यह", table.a, x].join(" ");
+    expect(CONSENT_ANY.test(planted.toString()), "source text alone shows nothing").toBe(false);
+    expect(hindiConsentHits({ words: {}, patterns: [[/^Planted (.+)$/, planted]] })).toEqual(["/^Planted (.+)$/"]);
+    expect(hindiConsentHits({ words: {}, patterns: [[/^Planted (.+)$/, (x: string) => "यह सीधी पंक्ति " + x]] })).toEqual([]); // a clean pattern passes
+    expect(hindiConsentHits({ words: {}, patterns: [[/^Two (.+) and (.+)$/, (a: string, b: string) => table.a + a + b]] })).toEqual(["/^Two (.+) and (.+)$/"]); // every group gets a sample
+    expect(hindiConsentHits({ words: { "Terms and Conditions": "x" }, patterns: [] })).toEqual(["Terms and Conditions"]); // the English words still count
+    expect(hindiConsentHits({ words: { "A plain English line": "यह एक सीधी पंक्ति है।" }, patterns: [] })).toEqual([]);
+    // changed from the source: no line is exempt any more. A Hindi line of the Voter List about the right to vote ("not allowed to vote") would be a hit here, and none is in this file
+    expect(hindiConsentHits({ words: { "As the list stands now, you are not allowed to vote.": "सूची की मौजूदा स्थिति के अनुसार, आपको वोट देने की अनुमति नहीं है।" }, patterns: [] })).toHaveLength(1);
+  });
+
+  test("no Hindi key or value anywhere in hi.js is about the Terms, agreeing, accepting, rules or permission, so a Hindi consent line for any page cannot slip in", () => {
+    for (const sample of ["By pressing Mark present, this e-mail ID is recorded", "Terms and Conditions", "I agree to the Terms", "You agree to this", "Your consent", "सहमति दें", "शर्तें", "नियम पढ़ें", "स्वीकार करें", "अनुमति दें"]) expect(CONSENT_ANY.test(sample), sample).toBe(true);
+    expect(hindiConsentHits(hi)).toEqual([]);
+    // the whole text of the file too (comments included), so a consent word cannot hide in a comment that a later edit turns into a line
+    expect(HI_CONSENT.test(read("public/assets/lang/hi.js"))).toBe(false);
+  });
+
+  test("the English keys of hi.js have no my / mine / your / yours apart from the one allowed sentence, and no Hindi value has a personal possessive", () => {
+    expect(possessivesIn("Please give your name.").length).toBeGreaterThan(0); // the scanner sees a planted key
+    const keys = [...Object.keys(hi.words), ...hi.patterns.map(([re]) => re.source)];
+    expect(keys.filter((k) => possessivesIn(k).length)).toEqual([]);
+    expect(Object.values(hi.words).filter((v) => HI_POSSESSIVE.test(v))).toEqual([]);
+  });
+
+  test("a fault inside the sheet reader or the decoder shows That file could not be read, never its own words; the reader's own messages still show, each with Hindi", async () => {
     const h = await makeHarness(); const jar = await h.staff("solo@sample.example");
     const post = (b: object) => h.call("POST", "/api/attendance/rosters", { title: "List", format: "xlsx", dryRun: true, ...b }, jar);
     const te = new TextEncoder();
@@ -239,9 +385,82 @@ describe("4. Hindi for the texts the server builds (the part that reads a sheet)
     ]);
     const noSheet = await post({ base64: Buffer.from(oldCrafted).toString("base64") }); expect(noSheet.status).toBe(400); expect(noSheet.json.error).toBe("The first sheet of the Excel file could not be found."); expect(EM.UPLOAD_ERRORS).toContain(noSheet.json.error);
     for (const base64 of ["@@@@", Buffer.from(faulty).toString("base64")]) { const r = await post({ base64 }); expect(r.status, base64.slice(0, 8)).toBe(400); expect(r.json.code).toBe("bad_file"); expect(r.json.error).toBe(EM.ERR.badFile); }
-    const own = await post({ base64: "AAAA" }); expect(own.json.error).toBe("This does not look like an Excel (.xlsx) file."); expect(EM.UPLOAD_ERRORS).toContain(own.json.error);
-    // the two size messages A8 adds in front of the reader are in the same list, so they are shown as they are written (and have a Hindi line to write in A10)
-    expect(EM.UPLOAD_ERRORS).toContain("This Excel file is larger than 8 MB. Please split the list."); expect(EM.UPLOAD_ERRORS).toContain("This file is larger than 3 MB. Please split the list.");
+    const own = await post({ base64: "AAAA" }); expect(own.json.error).toBe("This does not look like an Excel (.xlsx) file."); expect(EM.UPLOAD_ERRORS).toContain(own.json.error); expect(hasHindi(own.json.error)).toBe(true);
+    // the two size messages A8 adds in front of the reader are in the same list, so they are shown as they are written, and each has a Hindi line (written in A10)
+    for (const m of ["This Excel file is larger than 8 MB. Please split the list.", "This file is larger than 3 MB. Please split the list."]) { expect(EM.UPLOAD_ERRORS).toContain(m); expect(hasHindi(m), m).toBe(true); }
+    expect(hasHindi(EM.ERR.badFile)).toBe(true);
+  });
+
+  test("the lists of lines for a native Hindi reader hold every Hindi line the server builds that this file did not carry over: each text in the code is in exactly one list, or is a source line not on either", () => {
+    const src = read("public/assets/lang/hi.js");
+    const [carried, written] = [reviewBlocks(src)[0]!, reviewBlocks(src)[1]!];
+    const known = new Set([...PAGE_TEXTS_ADDED, EM.ERR.onePerEmail, EM.ERR.closedMeanwhile, EM.ERR.alreadyClosed, CODE_LIMIT_HOUR, CODE_LIMIT_DAY, CONFLICT, ...EM.UPLOAD_ERRORS, ...EM.NO_CONTACT, ...Object.keys(EM.COUNTRY_TZ), "3 of 10"]);
+    expect(known.size).toBe(43);   // 5 page texts, 6 messages built in the sign-in code and the log, 19 from the sheet reader and the upload (5 are new in A10), 3 for a phone number or e-mail ID, 9 countries, "3 of 10"
+    const inWritten = [...known].filter((t) => written.rows.some((r) => r.text === t));
+    const inCarried = [...known].filter((t) => carried.rows.some((r) => r.text === t));
+    expect(inWritten.length + inCarried.length).toBe(known.size); // each in exactly one list (the lists share no line: test/hindi.test.ts)
+    expect(inWritten).toHaveLength(5);
+    expect(carried.rows).toHaveLength(38); expect(inCarried).toHaveLength(38);
+    expect(new Set(carried.rows.map((r) => r.text)).size).toBe(38);
+    for (const r of [...carried.rows, ...written.rows]) expect(hasHindi(r.text), "listed but no Hindi: " + r.text).toBe(true);
+    expect(src).toContain("NEEDS NATIVE REVIEW (version 0.3.3"); expect(src).toContain("NEEDS NATIVE REVIEW (version 0.15.0)"); // a later version that adds Hindi lines opens its own block
+    expect(/native/i.test(src)).toBe(true);
+  });
+
+  test("the pages use exactly the added page texts, and every one of them is in the page script", () => {
+    const src = read("public/assets/attendance.js") + read("public/assets/attend.js");
+    for (const t of PAGE_TEXTS_ADDED) expect(src, t).toContain(JSON.stringify(t));
+  });
+});
+
+// ------------------------------------------------------------------------------------------------------------------ 5
+describe("5. my / mine / your / yours in text the server builds", () => {
+  test("the scanner finds each word, ignores other words, and allows only the one exact sentence", () => {
+    for (const bad of ["Please give your name.", "My record", "That one is mine.", "Yours truly", "YOUR list", "text ${x ? 'your' : 'the'}"]) expect(possessivesIn(bad).length, bad).toBeGreaterThan(0);
+    for (const ok of ["Determine the number.", "Mining is fine", "You can add a name.", "Their list", "A yourself-free sentence about the yourselves", ALLOWED_SENTENCE, "Please. " + ALLOWED_SENTENCE + " Thanks."]) expect(possessivesIn(ok), ok).toEqual([]);
+    for (const near of ["Copy this link and paste in your AI to work", "Copy this link and paste in your AI.", "copy this link and paste in your ai to work.", ALLOWED_SENTENCE + " Then your turn."]) expect(possessivesIn(near).length, near).toBeGreaterThan(0);
+  });
+
+  test("the literal scanner reads template literals properly, so a word inside ${ } cannot hide", () => {
+    expect(stringLiterals('const a = "x y"; // "your c"\n/* "mine" */ const b = `t ${ok ? "your" : "the"} u`; const c = \'z\';')).toEqual(expect.arrayContaining(["x y", "your", "the", "t   u", "z"]));
+    expect(possessivesIn(stringLiterals("const m = `Hello ${ok ? 'your' : 'the'} list`;").join(" "))).toEqual(["your"]);
+  });
+
+  test("no source file or page that builds text for people has one: src, functions, dev server, scripts, scripts of the pages and the pages (the list of files is written out in test/wording-files.ts and checked against the folders in test/wording.test.ts)", () => {
+    const found: string[] = [];
+    for (const f of SCANNED_CODE) for (const lit of stringLiterals(read(f))) if (possessivesIn(lit).length) found.push(f + ": " + lit.slice(0, 80));
+    for (const f of PAGES_HTML) for (const t of pageTexts(read(f))) if (possessivesIn(t).length) found.push(f + ": " + t.replace(/\s+/g, " ").slice(0, 80));
+    // the release notes are served at /version.json, so every text in the JSON files of public/ is read too
+    const strings = (v: unknown): string[] => (typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(strings) : v && typeof v === "object" ? Object.values(v).flatMap(strings) : []);
+    for (const f of PAGES_JSON) for (const t of strings(JSON.parse(read(f)))) if (possessivesIn(t).length) found.push(f + ": " + t.slice(0, 80));
+    expect(PAGES_JSON).toContain("public/version.json");
+    expect(SCANNED_CODE).toContain("src/intake.ts");   // its three messages with "your" and "yours" were reworded in A10 (CHANGELOG 0.15.0)
+    expect(found).toEqual([]);
+  });
+
+  // (the source's next test, "the notes the team reads have none: KNOWLEDGE.md, CHANGELOG.md, ASSUMPTIONS.md and README.md", is A11: the notes are rewritten there; README.md and KNOWLEDGE.md still say "your rules" about the library)
+
+  test("the live texts have none: every message, the modes, the upload reasons, the countries, the CSV sheets, the e-mailed codes and what the API says", async () => {
+    const s = await society(); const sid = (await mk(s, "in_person")).json.session.id;
+    const texts: string[] = [...(EM.SERVER_TEXTS as readonly string[])];
+    // e-mails: a staff code, a voter code and the invitation to a co-organizer
+    for (const r of s.h.raw.query("SELECT subject, body FROM mail_outbox").all() as { subject: string; body: string }[]) texts.push(r.subject, r.body);
+    // the two sheets (head and words), the session views
+    for (const jar of [s.jar, s.coJar]) texts.push((await s.h.call("GET", `/api/lists/${s.sid}/attendance/sessions/${sid}/sheet.csv`, undefined, jar)).text);
+    texts.push(JSON.stringify((await s.h.call("GET", `/api/lists/${s.sid}/attendance/sessions/${sid}`, undefined, s.coJar)).json));
+    texts.push(JSON.stringify((await s.h.call("GET", "/api/attendance/lists", undefined, s.jar)).json));
+    // what the API says to mistakes a person can make
+    const jar = await s.h.staff("solo@sample.example");
+    const tries: [string, string, unknown, object?][] = [
+      ["POST", "/api/auth/start", { email: "nope" }], ["POST", "/api/auth/verify", { email: "a@b.example", code: "000000" }], ["GET", `/api/lists/${s.sid}/attendance/sessions`, undefined],
+      ["POST", `/api/lists/${s.sid}/attendance/sessions`, { title: "x" }, s.coJar], ["POST", `/api/lists/${s.sid}/attendance/sessions/${sid}/mark`, { voterId: "nobody" }, s.jar],
+      ["POST", "/api/attendance/rosters", { title: "List", format: "paste", text: "nothing here" }, jar], ["POST", "/api/attendance/rosters", { title: "List", format: "paste", text: "Flat / House / Member ID,Name,E-mail ID\nA-1,Asha,\n", dryRun: true }, jar],
+      ["GET", `/api/v/${s.slug}/attend/me`, undefined], ["GET", "/api/v/0123456789abcdef/attendance", undefined],
+      ["POST", "/api/attendance/lists/from-snapshot", { not: "a file" }, jar], ["POST", `/api/lists/${s.sid}/team`, { email: "co@sample.example" }, s.coJar], ["POST", `/api/lists/${s.sid}/team`, { email: "a@" }, s.jar],
+    ];
+    for (const [m, p, b, j] of tries) texts.push((await s.h.call(m, p, b, j ?? (p.startsWith("/api/attendance") ? jar : undefined))).text);
+    expect(texts.length).toBeGreaterThan(100);
+    expect(texts.filter((t) => possessivesIn(t).length)).toEqual([]);
   });
 });
 

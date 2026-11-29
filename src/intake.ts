@@ -137,7 +137,7 @@ async function run(env: Env, { doc, signedInEmail, now }: { doc: unknown; signed
   const v = await verifySnapshot(doc, env.SNAPSHOT_PUBLIC_KEY);
   if (!v.ok) return refuse(422, "not_verified", problemText(v.problem));
   const version = (doc as { snapshotVersion: number }).snapshotVersion;
-  if (version !== 3) return refuse(422, "needs_version_3", `This file is genuine, but it is an older kind (version ${version}) that does not say who it was issued to, so we cannot tell that it is yours, and it has no name for the list. Please ask the Voter List for a version 3 file and send that.`);
+  if (version !== 3) return refuse(422, "needs_version_3", `This file is genuine, but it is an older kind (version ${version}) that does not say who it was issued to, so we cannot tell that it is for you, and it has no name for the list. Please ask the Voter List for a version 3 file and send that.`);
 
   const read = readSnapshotV3(doc);
   if (!read.ok) return refuse(400, "malformed", read.message);
@@ -151,7 +151,7 @@ async function run(env: Env, { doc, signedInEmail, now }: { doc: unknown; signed
       await commit(env, p.listId, p.stmts, "snapshot.imported", await staffActor(env, email, "organizer"),
         { fingerprint: snap.fingerprint, count: snap.people.length, version: 3, snapshotSeq: p.seq, newList: p.newList }, now);
       return { status: p.newList ? 201 : 200, body: { ok: true, imported: true, newList: p.newList, listId: p.listId, verifySlug: p.slug, snapshotId: p.snapshotId, seq: p.seq, fingerprint: snap.fingerprint, people: snap.people.length, asOf: snap.asOf,
-        message: p.newList ? "The list was made from your file." : "Your newer file was added. Earlier sessions keep the list they were made on." } };
+        message: p.newList ? "The list was made from this file." : "The newer file was added. Earlier sessions keep the list they were made on." } };
     } catch (err) {
       if (err instanceof HttpError) throw err;
       const msg = String((err as Error)?.message ?? err);

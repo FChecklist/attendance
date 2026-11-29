@@ -231,9 +231,11 @@ describe("6. the version and the release notes", () => {
     expect(pub.releasedAt).toBeNull(); expect(root.releaseDate).toBe(""); for (const c of pub.changes) expect(c.releasedAt, c.version).toBeNull();
     expect(pub.releasedAtIST).toBe("not deployed yet");
   });
-  test("the release notes of the newest version say what the pages do and that nothing is deployed; they hold no address, name or key", () => {
-    const n = pub.changes[0]!.notes;
+  test("the release notes say what the pages do (the 0.14.0 entry, where the pages came in) and that nothing is deployed (the newest entry too); they hold no address, name or key", () => {
+    // A10: the newest entry is 0.15.0 (Hindi), so the sentence about the pages is read from the 0.14.0 entry
+    const n = pub.changes.find((c) => c.version === "0.14.0")!.notes;
     expect(n).toContain("Not deployed yet."); expect(n).toContain("not verified by a Voter List"); expect(n).toMatch(/No link to terms/);
+    expect(pub.changes[0]!.notes).toContain("Not deployed yet.");
     expect(JSON.stringify(pub)).not.toMatch(/@|BEGIN|SIGNING_KEY|PEPPER|C:\\|\/Users\//);
   });
   test("the file is served as it is from public/, so the release notes are where the source shows them (/version.json), and the dev server and the build copy it", () => {
