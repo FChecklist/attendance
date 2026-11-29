@@ -117,7 +117,7 @@ BEGIN SELECT RAISE(ABORT, 'a rate-limit key must not hold an e-mail address'); E
 
 -- list_id is new (voter-list had none): a mail about one list is tied to it, so the erase can remove it. NULL = staff sign-in mail.
 -- The schema cannot force list_id on a member sign-in code mail (kind is free text and the kinds belong to A6). So the erase also removes a
--- mail with list_id NULL that is addressed to a person of the erased list and is not active staff of another list (src/erase.ts), and A6 must still set list_id.
+-- mail with list_id NULL that is addressed to a person of the erased list and is not active staff of another list (src/erase.ts), and A6 sets list_id on every member code mail (src/auth.ts).
 CREATE TABLE mail_outbox (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   to_addr    TEXT NOT NULL COLLATE NOCASE CHECK (to_addr NOT GLOB '*[A-Z]*' AND to_addr COLLATE BINARY = trim(to_addr, ' ' || char(9, 10, 11, 12, 13))),

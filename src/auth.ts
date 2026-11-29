@@ -2,12 +2,12 @@
 // What is different from the source, and why:
 //   * ONE address normal form everywhere: every address is passed through `addressOf` (src/person.ts) before it is compared, hashed, stored or mailed, so the code is
 //     sent to the normalised address only, and a look-alike (Kelvin sign for k, no-break space ...) is the same person or no person (A5 audit N5; A4 audit rounds 2 to 4).
-//   * Staff sign-in is for KNOWN people only: an address that is a user, an active member of a list, the standing host seat, on ORGANIZERS, or any address when signup is open
+//   * Staff sign-in is for KNOWN people only: an address that is an ACTIVE member of a list (a person removed from every list is unknown again, even if they once signed in), the standing host seat, on ORGANIZERS, or any address when signup is open
 //     (OPEN_SIGNUP, or test mode). An unknown address gets the same answer and no mail. The check is repeated when the code is used, so a person the erase removed cannot come back by a code
 //     that was asked for earlier.
-//   * Member sign-in (a voter, per list link) is for people ON THE LIST only (att_people.email_id). Nobody else gets a code or a mail, with the same answer, so the list cannot be read through this door.
+//   * Member sign-in (a voter, per list link) is for people on the NEWEST snapshot of that list only (att_people.email_id of the highest att_snapshots.seq). A person a newer file left out gets no code, cannot use one and loses their member session. Nobody else gets a code or a mail, with the same answer, so the list cannot be read through this door.
 //   * Rate-limit keys never hold an address (the database refuses it): they hold the private code of the address (HMAC with the PEPPER) and a keyed hash of the IP.
-//   * The code is an HMAC of address, purpose, list and code (PEPPER); expires in 10 minutes; 20 wrong tries in total and 5 from one place kill it; one use only.
+//   * The code is an HMAC of address, purpose, list and code (PEPPER); expires in 10 minutes; 20 wrong tries in total kill it, and one place may use only 5 of them (per code) and 10 an hour per address; one use only. Only WRONG tries are counted, atomically, and a right code gives its counts back. There is NO limit per address that all places share (the source has none either): a stranger cannot lock a person out from one place.
 //   * The cookie names are `att` (staff) and `attm` (member): Voter List's `vl` and `vlm` are never read. Sessions are stored as sha256(PEPPER|token), never the token.
 //   * Member mail carries list_id. Nothing is written for an erased list (the database refuses it too: migrations/0001_core.sql).
 //   * No voter-list parts: no purge of withdrawn voters, no payment, no Hosts invitation mail, no newcomer allowance.
@@ -27,7 +27,8 @@ export const MEMBER_SESSION_MS = 8 * 3_600_000;
 export const COOKIE_STAFF = "att";
 export const COOKIE_MEMBER = "attm";
 const MAX_ATTEMPTS_TOTAL = 20;   // wrong tries allowed against one code, from anywhere (a million codes: 20 guesses is a 1 in 50,000 chance)
-const MAX_ATTEMPTS_PER_IP = 5;   // ... of which one place may use only 5, so a stranger cannot burn the person's tries alone
+const MAX_ATTEMPTS_PER_IP = 5;   // ... of which one place may use only 5 per code, so a stranger cannot burn the person's tries alone
+const MAX_WRONG_PER_PLACE_ADDRESS = 10;   // wrong tries one place may make against one address in an hour (any code). Per place AND address: no stranger can fill another place's allowance
 
 export interface Session { kind: "staff" | "member"; email: string; listId: string | null }
 export interface SignInList { id: string; name: string }
@@ -37,9 +38,12 @@ export async function rateLimit(env: Env, key: string, limit: number, windowMs: 
   const r = await env.DB.prepare("INSERT INTO rate_hits (k, ts) SELECT ?, ? WHERE (SELECT COUNT(*) FROM rate_hits WHERE k = ? AND ts > ?) < ?").bind(key, now, key, now - windowMs, limit).run();
   if (!r.meta?.changes) throw new HttpError(429, message ?? "Too many tries. Please wait a little and try again.", "rate_limited");
 }
-async function hits(env: Env, key: string, windowMs: number, now: number): Promise<number> {
-  return (await env.DB.prepare("SELECT COUNT(*) AS n FROM rate_hits WHERE k = ? AND ts > ?").bind(key, now - windowMs).first<{ n: number }>())?.n ?? 0;
+/** Counts a try BEFORE it is judged (one atomic statement); false when the allowance is used up. A right code gives it back with `refund`, so only wrong tries stay counted. */
+async function claim(env: Env, key: string, limit: number, windowMs: number, now: number): Promise<boolean> {
+  const r = await env.DB.prepare("INSERT INTO rate_hits (k, ts) SELECT ?, ? WHERE (SELECT COUNT(*) FROM rate_hits WHERE k = ? AND ts > ?) < ?").bind(key, now, key, now - windowMs, limit).run();
+  return !!r.meta?.changes;
 }
+const refund = (env: Env, key: string, now: number) => env.DB.prepare("DELETE FROM rate_hits WHERE rowid = (SELECT rowid FROM rate_hits WHERE k = ? AND ts = ? LIMIT 1)").bind(key, now);
 /** A keyed hash of the caller's IP: rate-limit rows hold no IP and no address. */
 export const ipKey = async (env: Env, ip: string): Promise<string> => (await hmacHex(env.PEPPER, "ip|" + ip)).slice(0, 16);
 
@@ -75,11 +79,11 @@ export const isListedOrganizer = (env: Env, email: string): boolean => (env.ORGA
 /** May this address start staff sign-in? `email` is in the normal form. */
 export async function knownStaff(env: Env, email: string): Promise<boolean> {
   if (email === hostSeat(env) || isListedOrganizer(env, email) || signupOpen(env)) return true;
-  return !!(await env.DB.prepare("SELECT 1 AS x FROM users WHERE email = ? UNION ALL SELECT 1 FROM memberships WHERE email = ? AND status = 'active' LIMIT 1").bind(email, email).first());
+  return !!(await env.DB.prepare("SELECT 1 AS x FROM memberships WHERE email = ? AND status = 'active' LIMIT 1").bind(email).first());
 }
-/** Is this address a person of this list (any snapshot)? `email` is in the normal form. */
+/** Is this address a person of this list in its NEWEST snapshot (highest seq; for an uploaded list that is the current upload)? Older snapshots keep their rows for old sessions and marks, but give no sign-in. `email` is in the normal form. */
 export async function onList(env: Env, listId: string, email: string): Promise<boolean> {
-  return !!(await env.DB.prepare("SELECT 1 AS x FROM att_people WHERE list_id = ? AND email_id = ? LIMIT 1").bind(listId, email).first());
+  return !!(await env.DB.prepare("SELECT 1 AS x FROM att_people WHERE list_id = ? AND email_id = ? AND snapshot_id = (SELECT id FROM att_snapshots WHERE list_id = ? ORDER BY seq DESC LIMIT 1) LIMIT 1").bind(listId, email, listId).first());
 }
 async function listLive(env: Env, listId: string): Promise<boolean> {
   return !!(await env.DB.prepare("SELECT 1 AS x FROM att_lists WHERE id = ? AND erased_at IS NULL").bind(listId).first());
@@ -134,18 +138,26 @@ export async function verifyCode(env: Env, rawEmail: string, rawCode: string, pu
   await rateLimit(env, `verify-ip:${ik}`, 200, 3_600_000, now);
   if (!email) throw bad;
   const pid = await pseudonym(env, email);
-  await rateLimit(env, `verify-p:${purpose}:${pid}`, 40, 3_600_000, now);
+  // Only WRONG tries are counted, and per place: nothing here is shared by all places for one address, so a stranger cannot use up a person's allowance.
+  // Every try is claimed first (one atomic statement each, so parallel requests cannot all slip under a limit) and a right code gives its claims back.
+  const placeKey = `verify-fail:${purpose}:${listId ?? ""}:${pid}:${ik}`;
+  if (!(await claim(env, placeKey, MAX_WRONG_PER_PLACE_ADDRESS, 3_600_000, now))) throw bad;   // this place has used its wrong tries for this address
   const live = (await env.DB.prepare("SELECT id, code_hash, attempts FROM otp_codes WHERE email = ? AND purpose = ? AND IFNULL(list_id,'') = ? AND used_at IS NULL AND expires_at > ? ORDER BY id DESC LIMIT 3")
     .bind(email, purpose, listId ?? "", now).all<{ id: number; code_hash: string; attempts: number }>()).results.filter((r) => r.attempts < MAX_ATTEMPTS_TOTAL);
   const row = live[0];
   if (!row) throw bad;
   const failKey = `otp-fail:${row.id}:${ik}`;
-  if ((await hits(env, failKey, OTP_TTL_MS, now)) >= MAX_ATTEMPTS_PER_IP) throw bad;   // this place has used its tries; others still have theirs
-  const wrong = async (): Promise<never> => { await env.DB.batch([...live.map((r) => env.DB.prepare("UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?").bind(r.id)), env.DB.prepare("INSERT INTO rate_hits (k, ts) VALUES (?, ?)").bind(failKey, now)]); throw bad; };
-  if (!/^\d{6}$/.test(code)) return wrong();
+  if (!(await claim(env, failKey, MAX_ATTEMPTS_PER_IP, OTP_TTL_MS, now))) throw bad;   // this place has used its tries for this code; others still have theirs
+  // one atomic UPDATE per code: a code that already took 20 is not touched (changes = 0), however many requests run at once
+  const took = await env.DB.batch(live.map((r) => env.DB.prepare("UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ? AND attempts < ?").bind(r.id, MAX_ATTEMPTS_TOTAL))) as Array<{ meta?: { changes?: number } }>;
+  const open = live.filter((_r, i) => took[i]?.meta?.changes);
+  if (!open.length) throw bad;
+  if (!/^\d{6}$/.test(code)) throw bad;
   const ch = await codeHash(env, email, purpose, listId, code);
-  const hit = live.find((r) => timingSafeEqual(r.code_hash, ch));
-  if (!hit) return wrong();
+  const hit = open.find((r) => timingSafeEqual(r.code_hash, ch));
+  if (!hit) throw bad;
+  // a right code: the tries claimed for it are given back (the code is spent anyway; the other live codes and the place keep their counts)
+  await env.DB.batch([refund(env, placeKey, now), refund(env, failKey, now), ...open.filter((r) => r.id !== hit.id).map((r) => env.DB.prepare("UPDATE otp_codes SET attempts = attempts - 1 WHERE id = ? AND attempts > 0").bind(r.id))]);
   const used = await env.DB.prepare("UPDATE otp_codes SET used_at = ? WHERE id = ? AND used_at IS NULL").bind(now, hit.id).run();
   if (!used.meta?.changes) throw bad;   // a second device raced and lost: one code, one sign-in
   // The person must still be known now (a code asked for before an erase, or before a removal, is worth nothing afterwards).
@@ -177,6 +189,9 @@ export async function sessionFrom(env: Env, token: string | null, now: number): 
   if (!token || !/^[0-9a-f]{64}$/.test(token)) return null;
   const r = await env.DB.prepare("SELECT kind, email, list_id, expires_at FROM sessions WHERE id = ?").bind(await sha256Hex(env.PEPPER + "|" + token)).first<{ kind: "staff" | "member"; email: string; list_id: string | null; expires_at: number }>();
   if (!r || r.expires_at <= now) return null;
+  // A session is only as good as the person's standing now: a member a newer snapshot left out (or an erased list), and a staff person removed from every list, are signed out.
+  if (r.kind === "member") { if (!r.list_id || !(await listLive(env, r.list_id)) || !(await onList(env, r.list_id, r.email))) return null; }
+  else if (!(await knownStaff(env, r.email))) return null;
   return { kind: r.kind, email: r.email, listId: r.list_id };
 }
 export async function endSession(env: Env, token: string | null, now: number = Date.now()): Promise<void> {

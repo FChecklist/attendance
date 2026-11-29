@@ -265,7 +265,7 @@ describe("staff sign-in is for known people; member sign-in is for people on the
     await expect(startCode(w.env, "stranger@sample.example", "member", { id: listId, name: "x" }, "198.51.100.1", w.clock.now)).rejects.toMatchObject({ status: 410 });
     expect(count(w, "SELECT count(*) n FROM otp_codes")).toBe(0); expect(count(w, "SELECT count(*) n FROM mail_outbox")).toBe(0);
   });
-  test("a person on the list is the only one who gets a member code; a person removed in a newer snapshot and an erased list are not signed in", async () => {
+  test("a person on the list is the only one who gets a member code; an erased list signs nobody in (a person a newer file removed: test/signin-fixes.test.ts)", async () => {
     const w = await makeWorld("live");
     const { slug, listId } = await w.makeList();
     await w.call("POST", `/api/v/${slug}/start`, { email: "asha@sample.example" });
@@ -362,10 +362,10 @@ describe("CSRF, content and failures", () => {
     expect((await w.call("GET", "/api/nothing")).status).toBe(404);
     const spy = spyOn(console, "error").mockImplementation(() => {});
     const real = w.env.DB.prepare.bind(w.env.DB);
-    w.env.DB.prepare = ((sql: string) => { if (/FROM users/.test(sql)) throw new Error("SECRET-DETAIL users table exploded " + w.env.PEPPER); return real(sql); }) as typeof w.env.DB.prepare;
+    w.env.DB.prepare = ((sql: string) => { if (/FROM memberships/.test(sql)) throw new Error("SECRET-DETAIL users table exploded " + w.env.PEPPER); return real(sql); }) as typeof w.env.DB.prepare;
     const bad = await w.call("POST", "/api/auth/start", { email: "someone@sample.example" });
     w.env.DB.prepare = real as typeof w.env.DB.prepare;
-    expect(bad.status).toBe(500); expect(bad.text).not.toMatch(/SECRET|users|exploded/); expect(bad.json.code).toBe("server_error");
+    expect(bad.status).toBe(500); expect(bad.text).not.toMatch(/SECRET|users|memberships|exploded/); expect(bad.json.code).toBe("server_error");
     expect(spy.mock.calls).toEqual([["attendance: unexpected error"]]); spy.mockRestore();
   });
   test("nothing in a whole sign-in flow reaches the console (no code, token, pepper or address), and src has no console call but the one fixed line", async () => {
