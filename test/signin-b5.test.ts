@@ -1,6 +1,6 @@
 // A6 fourth fix round (audit of 61d364d), B5: the B4 mail shares broke normal use (a hall of voters on one network, a list over 20 voters, a team of hosts).
 // BOSS decision: normal meetings come first; abuse is limited and said plainly. Defaults: cap 80 = staff 20 + members 60; a place gets HALF the members' pool (30) and 8 staff mails a day;
-// one list may use the whole members' pool (a setting); the place share counts MAILS (typos and unknown addresses do not use it); the per-IP request limits (60 starts, 200 verifies an hour)
+// one list may use the whole members' pool (a setting); the place share counts REQUESTS (B6: every request that passed validation, known or not); the per-IP request limits (150 starts, 400 verifies an hour)
 // are settings with larger defaults so a hall of 100 can sign in. Every number the docs name is checked here. Made-up data only, no network.
 import { afterEach, describe, expect, test } from "bun:test";
 import { mailPools } from "../src/mail";
@@ -34,16 +34,16 @@ describe("B5: the defaults serve a normal meeting, and every number the docs nam
     expect(sent.length).toBe(30);
     expect((await at(w, `/api/v/${slug}/start`, place(2), "v40@sample.example")).status).toBe(200);
   });
-  test("typos and unknown addresses do not use the place share: 25 of them first, then 30 real voters still all get a code", async () => {
+  test("a typo or an unknown address uses one share (B6, was: it used none): 20 of them, then only 10 real voters still get a code; bad addresses (400) take nothing", async () => {
     const w = await makeWorld("live");
     const { slug } = await w.makeList({ people: voters(60) }); sent.length = 0;
     for (let i = 0; i < 20; i++) expect((await at(w, `/api/v/${slug}/start`, place(1), `typo${i}@sample.example`)).status).toBe(200);
     for (let i = 0; i < 5; i++) expect((await at(w, `/api/v/${slug}/start`, place(1), `not an address ${i}`)).status).toBe(400);
     expect(sent.length).toBe(0);
-    const st = await codes(w, `/api/v/${slug}/start`, place(1), names(0, 30));
-    expect(st.every((s) => s === 200)).toBe(true); expect(sent.length).toBe(30);
+    const st = await codes(w, `/api/v/${slug}/start`, place(1), names(0, 12));
+    expect(st).toEqual([...Array(10).fill(200), 429, 429]); expect(sent.length).toBe(10);
   });
-  test("each mail made takes one slot of the place (a retry is a mail too), and a mail the provider could not send gives its slot back", async () => {
+  test("each request takes one slot of the place (a retry too), and a mail the provider could not send keeps its slot (B6, was: given back)", async () => {
     const w = await makeWorld("live");
     const { slug } = await w.makeList({ people: voters(60) });
     const slots = () => (w.raw.query("SELECT count(*) n FROM rate_hits WHERE k LIKE 'mail-place:member:%'").get() as { n: number }).n;
@@ -52,7 +52,7 @@ describe("B5: the defaults serve a normal meeting, and every number the docs nam
     const real = globalThis.fetch; globalThis.fetch = (async () => new Response("{}", { status: 500 })) as unknown as typeof fetch;
     expect(await codes(w, `/api/v/${slug}/start`, place(2), ["v2@sample.example", "v3@sample.example"])).toEqual([200, 200]);   // the answer is the same: a failed mail is not reported
     globalThis.fetch = real;
-    expect(slots()).toBe(3);   // the two failed mails took nothing
+    expect(slots()).toBe(5);   // the two failed mails kept their slots
   });
   test("a list over 20 voters: 60 voters from 2 networks (30 + 30) all get a code, then the pool is used up: 503 capped, the same for a known voter and a stranger", async () => {
     const w = await makeWorld("live");

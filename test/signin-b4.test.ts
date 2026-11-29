@@ -1,4 +1,4 @@
-// NOTE (fourth round, B5): the defaults changed (place share 30 members / 8 staff, list share = the whole members' pool, counted in MAILS). The assertions below that named the old 10 / 4 / a third (20) now name the new numbers or set the old ones explicitly; each is listed in CHANGELOG.
+// NOTE (fourth round, B5): the defaults changed (place share 30 members / 8 staff, list share = the whole members' pool, counted in MAILS; fifth round, B6: the place share now counts REQUESTS). The assertions below that named the old 10 / 4 / a third (20) now name the new numbers or set the old ones explicitly; each is listed in CHANGELOG.
 // A6 third fix round (audit of 750c0c0), B4: the daily mail pools (staff 20, members 60 by default) are shared by the whole service, so one place could drain them and a capped mail was silent.
 // Now: each place has a small share of each pool a day (staff 4, members 10), each list may use at most a third of the members' pool (20), and when the pool or the list share is used up the
 // answer says so (503 mail_capped) BEFORE the address is looked up, so it is the same for known and unknown addresses. A place over its share is refused (429) and takes nothing from the pool.
@@ -77,14 +77,14 @@ describe("B4: one place cannot drain the daily mail pools, and a capped mail is 
     expect((await at(w, `/api/v/${slug}/start`, place(99), "asha@sample.example")).status).toBe(200);
     expect(sent.length).toBe(2);
   });
-  test("the place share counts MAILS (B5): 30 known voters use it, 30 unknown addresses do not use any of it", async () => {
+  test("the place share counts REQUESTS (B6, was: mails): 30 known voters use it, and 30 unknown addresses use it just the same (30 allowed, then 429)", async () => {
     const w = await makeWorld("live");
     const { slug } = await w.makeList({ people: voters(40) });
     const known: number[] = [], unknown: number[] = [];
     for (let i = 0; i < 32; i++) known.push((await at(w, `/api/v/${slug}/start`, place(60), `v${i}@sample.example`)).status);
     for (let i = 0; i < 32; i++) unknown.push((await at(w, `/api/v/${slug}/start`, place(61), `u${i}@sample.example`)).status);
     expect(known).toEqual([...Array(30).fill(200), 429, 429]);
-    expect(unknown.every((x) => x === 200)).toBe(true);
+    expect(unknown).toEqual([...Array(30).fill(200), 429, 429]);
   });
   test("per-list share (MAIL_LIST_DAY=20 set here; the default is the whole pool): one list may use at most 20 of the members' 60; another list still gets its mails", async () => {
     const w = await makeWorld("live", { MAIL_LIST_DAY: "20" });

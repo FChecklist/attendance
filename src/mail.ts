@@ -1,6 +1,6 @@
 // A6: the mail outbox and the one place that hands a message to a provider. Trimmed from voter-list src/auth.ts (sendMail, deliver, mailPools, fromHeader).
 // Differences from the source: no default sender (MAIL_FROM must be set, so no address of ours is baked into the code), a row can carry list_id (a member's code mail
-// is tied to its list so the Organizer erase removes it), the daily pools are two (staff, members) with a per-place share (counted in MAILS) and a per-list share, all settings (B4, B5) and the per-list "newcomer" rule is gone (a member must already be on the list).
+// is tied to its list so the Organizer erase removes it), the daily pools are two (staff, members) with a per-place share (counted in code REQUESTS, rolling 24 hours: B6) and a per-list share (counted in mails), all settings (B4, B5, B6) and the per-list "newcomer" rule is gone (a member must already be on the list).
 // NOTHING IS SENT unless the secrets for a provider AND MAIL_FROM are set. TEST_MODE (only when `testMode(env)` agrees: src/mode.ts) queues the row and sends nothing.
 import { HttpError } from "./errors";
 import type { Env } from "./db";
@@ -11,14 +11,15 @@ const MEMBER_KINDS: MailKind[] = ["otp-member"];
 
 /** A whole-number setting: unset, blank, junk or below `min` = the default. */
 export const numSetting = (v: string | undefined, d: number, min = 0): number => { const n = v === undefined || String(v).trim() === "" ? d : Number(v); return Number.isFinite(n) && n >= min ? Math.floor(n) : d; };
-export const MAIL_PLACE_STAFF_DAY = 8;       // default: mails a day one place may cause from the staff pool (with the default pool of 20, 3 places use it up: 8 + 8 + 4)
+export const MAIL_PLACE_STAFF_DAY = 8;       // default: code requests per rolling 24 hours one place may make for staff (with the default pool of 20, 3 places can use up the pool: 8 + 8 + 4)
 export const OTP_IP_HOUR = 150;              // default: code requests an hour from one place, for any addresses (a hall of 100 fits)
 export const VERIFY_IP_HOUR = 400;           // default: code checks an hour from one place (a hall of 100 with typos fits)
 
 /**
  * Two pools a day: members (everything minus the staff reserve) and staff (sign-in codes). Neither can use the other's. Every limit is a setting with a checked default (BOSS decision, B5):
- * MAIL_DAILY_CAP 80, MAIL_STAFF_RESERVE 20, MAIL_PLACE_MEMBER_DAY (default HALF the members' pool: 30), MAIL_PLACE_STAFF_DAY 8, MAIL_LIST_DAY (default the whole members' pool; never above it),
- * OTP_IP_HOUR 150, VERIFY_IP_HOUR 400. A place's share counts MAILS (see startCode), not requests.
+ * MAIL_DAILY_CAP 80, MAIL_STAFF_RESERVE 20, MAIL_PLACE_MEMBER_DAY (default HALF the members' pool: 30 REQUESTS), MAIL_PLACE_STAFF_DAY 8 requests, MAIL_LIST_DAY (default the whole members' pool; never above it),
+ * OTP_IP_HOUR 150, VERIFY_IP_HOUR 400. A place's share counts code REQUESTS of any address, known or not (see startCode, B6), over a rolling 24 hours; the pools and the list share count MAILS in a UTC day.
+ * A setting of 0: MAIL_DAILY_CAP=0 stops all mail; MAIL_STAFF_RESERVE=0 gives no staff pool (staff cannot sign in); MAIL_PLACE_MEMBER_DAY=0 and MAIL_PLACE_STAFF_DAY=0 refuse every place (429); MAIL_LIST_DAY=0 is read as 1; OTP_IP_HOUR=0 and VERIFY_IP_HOUR=0 are read as the default (they need 1 or more).
  */
 export function mailPools(env: Env) {
   const cap = numSetting(env.MAIL_DAILY_CAP, 80);
