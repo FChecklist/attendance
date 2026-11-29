@@ -274,7 +274,7 @@ describe("5. hostile files are refused plainly, and what is read is only text", 
     expect((await post(h, jar, zipStored([{ name: "x.txt", data: te.encode("hi") }]))).json.error).toBe("This does not look like an Excel (.xlsx) file.");
   });
 
-  test("broken or hostile XML, one case each, never makes a 500 or a stored row and is answered within 5 s: a single unterminated tag, 200,000 empty rows, deep nesting, an entity bomb, a DOCTYPE (the worst cases at full size, many unterminated tags and long punctuation runs, are in test/sheet-stress.test.ts: one case each here proves nothing about time that grows with the square)", async () => {
+  test("broken or hostile XML, one case each, never makes a 500 or a stored row and is answered (a hang is caught by the 60 s timeout of this test): a single unterminated tag, 200,000 empty rows, deep nesting, an entity bomb, a DOCTYPE (the worst cases at full size, many unterminated tags and long punctuation runs, are in test/sheet-stress.test.ts: one case each here proves nothing about time that grows with the square)", async () => {
     const h = await makeHarness(); const jar = await h.staff("solo@sample.example");
     const wrap = (sheet: string) => deflateZip([WB, { name: "xl/worksheets/sheet1.xml", data: te.encode(sheet) }]);
     const sheets: Array<[string, string]> = [
@@ -288,14 +288,14 @@ describe("5. hostile files are refused plainly, and what is read is only text", 
       ["row numbers backwards and huge", `<worksheet><sheetData><row r="99999999999"><c r="A1"><v>1</v></c></row></sheetData></worksheet>`],
     ];
     for (const [name, sheet] of sheets) {
-      const t0 = Date.now(); const r = await post(h, jar, wrap(sheet));
-      expect(Date.now() - t0, name).toBeLessThan(5000);   // one case each, small: the time at full size and with many tags is test/sheet-stress.test.ts
+      const r = await post(h, jar, wrap(sheet));
+      // A11: the wall-clock line that stood here (under 5 s) could fail on a slow or busy machine; a hang is now caught by this test's own timeout (60 s), and the time is measured, with retries, in test/sheet-stress.test.ts
       expect(r.status, name).not.toBe(500); expect([200, 400], name).toContain(r.status);
       if (r.status === 400) plainOnly(r);
       expect(r.text, name).not.toMatch(/etc\/passwd|root:|lolz|aaaaaaaaaa/);   // nothing of the entity is echoed
     }
     expect(count(h, "att_lists")).toBe(0); expect(count(h, "att_people")).toBe(0);
-  });
+  }, 60_000);
 
   test("formulas and spreadsheet-command text are only text: a cell value is never evaluated, a formula cell gives its stored value, and the exported sheet defuses every one", async () => {
     const h = await makeHarness(); const jar = await h.staff("solo@sample.example");

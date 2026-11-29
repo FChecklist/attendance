@@ -8,7 +8,8 @@ import { bodyV3, makeWorld, ORG, restoreFetch, sent, signDoc, type World } from 
 
 afterEach(() => restoreFetch());
 const count = (w: World, sql: string, ...v: unknown[]) => (w.raw.query(sql).get(...(v as never[])) as { n: number }).n;
-const from = (w: World, path: string, ip: string, email: string, code: string) => w.call("POST", path, { email, code }, undefined, { "cf-connecting-ip": ip });
+// A11: "123456" means "a wrong code": it is swapped for a code that was never mailed to this address, so the random real code can never equal it (1 in a million, which would make a test fail by chance)
+const from = (w: World, path: string, ip: string, email: string, code: string) => w.call("POST", path, { email, code: code === "123456" ? w.wrong(email) : code }, undefined, { "cf-connecting-ip": ip });
 const newer = (w: World, people: unknown[]) => signDoc(bodyV3({ people, counts: { people: people.length, canVote: people.filter((p: any) => p.canVote).length, canAttend: people.filter((p: any) => p.canAttend).length, inArrears: people.filter((p: any) => p.arrears === true).length },asOf: "2027-01-10", issuedAt: w.clock.now, frozenList: { id: "pub_made_up_0002", seq: 2, fingerprint: "2".repeat(64), cutoffAt: 1796104800000 + 86_400_000, auditSeq: 50 } }), w.k);
 const PEOPLE_NO_RAVI = () => bodyV3().people.filter((p: any) => p.emailId !== "ravi@sample.example");
 

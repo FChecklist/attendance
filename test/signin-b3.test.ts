@@ -7,7 +7,8 @@ import { BIG_POOL, restoreFetch, sent, makeWorld, ORG, type World } from "./sign
 
 afterEach(() => restoreFetch());
 const count = (w: World, sql: string, ...v: unknown[]) => (w.raw.query(sql).get(...(v as never[])) as { n: number }).n;
-const from = (w: World, path: string, ip: string, email: string, code: string) => w.call("POST", path, { email, code }, undefined, { "cf-connecting-ip": ip });
+// A11: "123456" means "a wrong code": it is swapped for a code that was never mailed to this address, so the random real code can never equal it (1 in a million, which would make a test fail by chance)
+const from = (w: World, path: string, ip: string, email: string, code: string) => w.call("POST", path, { email, code: code === "123456" ? w.wrong(email) : code }, undefined, { "cf-connecting-ip": ip });
 const ask = (w: World, ip: string, email = ORG, path = "/api/auth/start") => w.call("POST", path, { email }, undefined, { "cf-connecting-ip": ip });
 const place = (n: number) => `198.51.100.${n}`;
 const VOTER = "asha@sample.example";

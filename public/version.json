@@ -1,28 +1,39 @@
 {
   "product": "attendance",
-  "version": "0.15.0",
+  "version": "0.16.0",
+  "commit": "06e9f696",
   "releasedAt": null,
   "releasedAtIST": "not deployed yet",
   "changes": [
     {
+      "version": "0.16.0",
+      "releasedAt": null,
+      "commit": "06e9f696",
+      "notes": "Version and docs (A11): the version tests, ASSUMPTIONS.md, docs/SNAPSHOT-USE.md and docs/OPEN-FINDINGS.md (every open audit finding and every not-done item in one list). Each entry here now names the commit it was built on, and MIGRATION-MAP.md maps every old Voter List commit named in the carried history to the commit that exists in this repo. The numbering stays this repo's own (the plan's 0.4.0 is older than 0.15.0 and is not used). No behaviour changed. Not deployed yet."
+    },
+    {
       "version": "0.15.0",
       "releasedAt": null,
-      "notes": "Hindi (A10): both pages have a language box with English and Hindi. The Hindi lines the Voter List had are carried over; the lines written for Attendance are listed in docs/HINDI-NEW.md for a native Hindi reader, who has not read them yet. The two notice lines stay in English. Three messages about a file that was sent were reworded so they no longer use a possessive word. Not deployed yet."
+      "notes": "Hindi (A10): both pages have a language box with English and Hindi. The Hindi lines the Voter List had are carried over; the lines written for Attendance are listed in docs/HINDI-NEW.md for a native Hindi reader, who has not read them yet. The two notice lines stay in English. Three messages about a file that was sent were reworded so they no longer use a possessive word. Not deployed yet.",
+      "commit": "5f926d0c"
     },
     {
       "version": "0.14.0",
       "releasedAt": null,
-      "notes": "The pages (A9): the Organizer page at /attendance/ and the voter page at /attend/<link>. Staff sign in with an e-mailed code, make a list from a signed Voter List file or from an uploaded sheet (the sheet is checked first, and the button that makes the list stays off until the check passes), make sessions, mark people present, close a session and download the sheet. A voter signs in with a code, sees their own rows and marks themselves present in an online session. A list made from an uploaded sheet is always labelled: uploaded by the Organizer, not verified by a Voter List. The pages put every name, title and place in as text. Strict security headers and a Content-Security-Policy are set for the pages. No link to terms yet (none exist). Not deployed yet."
+      "notes": "The pages (A9): the Organizer page at /attendance/ and the voter page at /attend/<link>. Staff sign in with an e-mailed code, make a list from a signed Voter List file or from an uploaded sheet (the sheet is checked first, and the button that makes the list stays off until the check passes), make sessions, mark people present, close a session and download the sheet. A voter signs in with a code, sees their own rows and marks themselves present in an online session. A list made from an uploaded sheet is always labelled: uploaded by the Organizer, not verified by a Voter List. The pages put every name, title and place in as text. Strict security headers and a Content-Security-Policy are set for the pages. No link to terms yet (none exist). Not deployed yet.",
+      "commit": "bbfbda51"
     },
     {
       "version": "0.13.0",
       "releasedAt": null,
-      "notes": "Upload lists and the blank template (A8): an Organizer with no Voter List file can make a list from an Excel or CSV sheet. A value in Allowed to attend that cannot be read refuses the upload. Not deployed yet."
+      "notes": "Upload lists and the blank template (A8): an Organizer with no Voter List file can make a list from an Excel or CSV sheet. A value in Allowed to attend that cannot be read refuses the upload. Not deployed yet.",
+      "commit": "53065985"
     },
     {
       "version": "0.12.0",
       "releasedAt": null,
-      "notes": "The attendance core (A7): sessions, marks, counts, the sheet and a voter own rows. Earlier slices are in CHANGELOG.md. Not deployed yet."
+      "notes": "The attendance core (A7): sessions, marks, counts, the sheet and a voter own rows. Earlier slices are in CHANGELOG.md. Not deployed yet.",
+      "commit": "b616e395"
     }
   ]
 }

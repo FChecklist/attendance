@@ -68,6 +68,8 @@ export interface World {
   call: (method: string, path: string, body?: unknown, jar?: Jar, headers?: Record<string, string>) => Promise<R>;
   /** the six digits in the newest mail to this address (from the provider stand-in, or the outbox in test mode) */
   code: (email: string) => string;
+  /** A6-A11: a six-digit code that is NOT any code mailed to this address so far, so a test that wants a wrong code can never hit the real one by chance (the real codes are random: 1 in a million would otherwise match). */
+  wrong: (email: string) => string;
   staff: (email: string) => Promise<Jar>;
   member: (slug: string, email: string) => Promise<Jar>;
   /** sign the Organizer in and import a made-up file; returns the list id and its voter link */
@@ -105,6 +107,12 @@ export async function makeWorld(kind: "live" | "test" = "live", extra: Partial<E
       : (raw.query("SELECT body FROM mail_outbox WHERE to_addr = ? AND kind LIKE 'otp-%' ORDER BY id DESC").all(email) as { body: string }[]).map((r) => r.body);
     const m = mails.map((t) => /\b(\d{6})\b/.exec(t)).find(Boolean); if (!m) throw new Error("no code mailed to " + email); return m[1]!;
   };
+  const wrong = (email: string) => {
+    const mails = kind === "live" ? sent.filter((m) => m.to === email).map((m) => m.text)
+      : (raw.query("SELECT body FROM mail_outbox WHERE to_addr = ? AND kind LIKE 'otp-%'").all(email) as { body: string }[]).map((r) => r.body);
+    const used = new Set(mails.flatMap((t) => t.match(/\b\d{6}\b/g) ?? []));
+    return ["123456", "000000", "111111", "654321", "999999"].find((c) => !used.has(c))!;
+  };
   const staff: World["staff"] = async (email) => {
     const jar: Jar = {};
     let r = await call("POST", "/api/auth/start", { email }, jar); if (r.status !== 200) throw new Error("start failed " + r.text);
@@ -123,7 +131,7 @@ export async function makeWorld(kind: "live" | "test" = "live", extra: Partial<E
     if (r.status !== 201) throw new Error("import failed " + r.text);
     return { listId: r.json.listId as string, slug: r.json.verifySlug as string, jar };
   };
-  return { env, raw, clock, k, https, call, code, staff, member, makeList };
+  return { env, raw, clock, k, https, call, code, wrong, staff, member, makeList };
 }
 
 /** A mail pool and place share far above what the request-limit tests use, so those tests measure the request limits (per address and place, ceiling) and not the mail pools (test/signin-b4.test.ts measures those at their defaults). */

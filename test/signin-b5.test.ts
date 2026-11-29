@@ -116,7 +116,7 @@ describe("B5: the defaults serve a normal meeting, and every number the docs nam
     const st = await codes(w, `/api/v/${slug}/start`, place(1), names(0, 7));
     expect(st).toEqual([200, 200, 200, 200, 200, 429, 429]);
     const vs: number[] = [];
-    for (let i = 0; i < 5; i++) vs.push((await w.call("POST", `/api/v/${slug}/verify`, { email: "v0@sample.example", code: "000000" }, undefined, { "cf-connecting-ip": place(1) })).status);
+    for (let i = 0; i < 5; i++) vs.push((await w.call("POST", `/api/v/${slug}/verify`, { email: "v0@sample.example", code: w.wrong("v0@sample.example") }, undefined, { "cf-connecting-ip": place(1) })).status);
     expect(vs).toEqual([401, 401, 401, 429, 429]);
     w.clock.now += 3_600_001;
     expect((await at(w, `/api/v/${slug}/start`, place(1), "v9@sample.example")).status).toBe(200);

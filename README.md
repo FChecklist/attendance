@@ -2,11 +2,11 @@
 
 Townhall Records: attendance product (separate repo).
 
-## AT-2: quorum service (not released; this package is version 0.15.0)
+## AT-2: quorum service (not released; this package is version 0.16.0)
 
 A small, pure TypeScript library that works out whether a meeting or election has **quorum**. It reads an eligibility snapshot (version 1 or 2), the list of people who are present, and the quorum values you give it, and returns the answer **together with its working**, as a canonical record with a hash that can be written in a log.
 
-> **This is a research tool, not legal advice.** It does not know any law. Every value (the share, whether proxies count, and so on) comes from you: typed from a rule pack, or entered by the Organizer. Please check them against your own rules, ideally with a local lawyer.
+> **This is a research tool, not legal advice.** It does not know any law. Every value (the share, whether proxies count, and so on) comes from you: typed from a rule pack, or entered by the Organizer. Please check them against the rules that apply to the caller, ideally with a local lawyer.
 
 ### What it does
 
@@ -14,7 +14,7 @@ A small, pure TypeScript library that works out whether a meeting or election ha
 - **Strict** ("more than") means present must be more than the exact share. `needed` is the rounded-up figure; `minimumPresent` is the least present that meets the rule (for a strict share that is exact, it is `needed + 1`).
 - A **cap** limits what one holder (own plus proxies) may count, as a share of the total, rounded down.
 - **Proxies** counted or not; **remote** counted or not; an optional **least number of persons**.
-- **Repeat meetings**: you say whether this is the `first` or the `repeat` attempt and give that meeting's own values. When quorum is not met you get back your own `onFailure` value (`adjourn`, `same_day_next_week`, `proceed`, `dissolve_if_requisitioned`) **as data**. Nothing is carried out.
+- **Repeat meetings**: you say whether this is the `first` or the `repeat` attempt and give that meeting's own values. When quorum is not met you get back the `onFailure` value the caller gave (`adjourn`, `same_day_next_week`, `proceed`, `dissolve_if_requisitioned`) **as data**. Nothing is carried out.
 - **A person counts once.** A principal who is present wins over their proxy. A person listed twice counts once. People who may not attend, have no vote, or are not on the snapshot are **reported**, not silently dropped (`report`).
 - **Exact arithmetic**: `BigInt` and fractions (`{ num, den }`). No floating point decides `met`.
 - **A missing value is a plain question**, never a default. A wrong value is refused with a plain reason.
@@ -46,7 +46,7 @@ const out = computeQuorum({
 3. verify `signature.sig` (Ed25519) over `voter-list/snapshot-sig/v<version>`, a new line, `listId`, a new line, `snapshotFingerprint`;
 4. refuse an unsigned file, another version, or another key.
 
-Then pass `verifiedByCaller: true`. Without it the call is refused. The record says the signature was "not checked by this library; the caller said it verified".
+Then pass `verifiedByCaller: true`. Without it the call is refused. The record says the signature was "not checked by this library; the caller said it verified the fingerprint and signature".
 
 ### Choices worth knowing
 
@@ -70,7 +70,7 @@ A version 2 file's proxies belong to one meeting (`proxyEvent`). Whenever proxie
 
 ### The least number of persons
 
-`personsCounted` is the number of people **here** (in person, or remotely when remote counts) who may vote, each once. **Two people of one unit are two persons**, even though the unit's weight counts once. A person with no vote is not counted as a person. Whether people **represented by a proxy** also count as persons is your rule, so it is a required value, `floorProxied` (`"count"` or `"ignore"`), whenever `floorPersons` is set and proxies are counted (a question if missing). It is not used, and not asked for, otherwise.
+`personsCounted` is the number of people **here** (in person, or remotely when remote counts) who may vote, each once. **Two people of one unit are two persons**, even though the unit's weight counts once. A person with no vote is not counted as a person. Whether people **represented by a proxy** also count as persons is a rule for the caller to state, so it is a required value, `floorProxied` (`"count"` or `"ignore"`), whenever `floorPersons` is set and proxies are counted (a question if missing). It is not used, and not asked for, otherwise.
 
 ### Reading the result
 
@@ -90,12 +90,12 @@ Line A is the older attendance quorum code. This library differs from it, on pur
 ### What is not done
 
 - **No route, no deployment.** The quorum and check-in library keeps nothing and is not served. The database schema of A4 (below) is not used by it yet and is not deployed.
-- No signature or fingerprint check (above), and no check that `weightBasis` agrees with your `basis` (the snapshot's `weightBasis` is still null).
+- No signature or fingerprint check (above), and no check that `weightBasis` agrees with the caller's `basis` (the snapshot's `weightBasis` is still null).
 - Arrears are not used (`canVote` is taken as final).
 - No notice checking, no majority or ballot counting, no reading of rule packs.
 - No release: the release date in `version.json` is blank.
 
-## AT-3: proxy-aware check-in (version 0.6.1, not released)
+## AT-3: proxy-aware check-in (added in version 0.6.0, not released; this package is version 0.16.0)
 
 A second pure library in the same package. A holder checks in **once** for themself and for each valid proxy, and each person is counted with their own weight. It does not know any law and keeps no limit of its own: **who may be checked in for whom comes from the voter list's proxy register** (snapshot version 2, `proxiesFor`, for the one named meeting event). A proxy that has expired or been revoked is simply absent from the file, so it is never offered. Same warnings as above: research tool, not legal advice; you verify the snapshot signature (`verifiedByCaller`).
 
@@ -119,7 +119,7 @@ const q = computeQuorum({ snapshot: ctx.snapshot, present: p.present, params, ex
 
 ### Rows
 
-`{ eventId, emailId, mode, viaProxy, heldBy, unit, weightMilli }`. A holder's own row has `viaProxy: false` and `heldBy: null`; a proxy row is for the principal, with `viaProxy: true`, `heldBy` the holder and `mode` the holder's mode (`in_person` or `remote`). Rows are **append-only**: this library never deletes or edits one, it only returns new rows and instructions. Suggested unique keys for your storage: one own row per (`eventId`, `emailId`, `mode`), and one proxy row per (`eventId`, `emailId`, `heldBy`).
+`{ eventId, emailId, mode, viaProxy, heldBy, unit, weightMilli }`. A holder's own row has `viaProxy: false` and `heldBy: null`; a proxy row is for the principal, with `viaProxy: true`, `heldBy` the holder and `mode` the holder's mode (`in_person` or `remote`). Rows are **append-only**: this library never deletes or edits one, it only returns new rows and instructions. Suggested unique keys for the caller's storage: one own row per (`eventId`, `emailId`, `mode`), and one proxy row per (`eventId`, `emailId`, `heldBy`).
 
 ### What the rules are
 
@@ -134,7 +134,7 @@ const q = computeQuorum({ snapshot: ctx.snapshot, present: p.present, params, ex
 
 ### Using it with quorum
 
-`effectiveRows` returns the rows that stand (`effective`), the proxy rows set aside (`superseded`) and the ended ones (`ended`). `presentFromRows` turns them into the `present` list that `computeQuorum` takes: one entry per person who checked in themself, in person over remote. Every entry **always** carries `proxiesConfirmed`: exactly the principals that holder has a standing proxy row for (empty when none). Principals who are present in person (superseded rows) or whose proxy is no longer on the voter list (ended rows) never appear in it. Principals are not listed as present themselves: `computeQuorum` counts only the confirmed proxies for a present holder, according to **your** parameters (proxies, remote, cap, least number of persons). The tests check that the two libraries agree for every combination of proxies, remote, basis and cap, in a random property test and in worked cases.
+`effectiveRows` returns the rows that stand (`effective`), the proxy rows set aside (`superseded`) and the ended ones (`ended`). `presentFromRows` turns them into the `present` list that `computeQuorum` takes: one entry per person who checked in themself, in person over remote. Every entry **always** carries `proxiesConfirmed`: exactly the principals that holder has a standing proxy row for (empty when none). Principals who are present in person (superseded rows) or whose proxy is no longer on the voter list (ended rows) never appear in it. Principals are not listed as present themselves: `computeQuorum` counts only the confirmed proxies for a present holder, according to **the caller's** parameters (proxies, remote, cap, least number of persons). The tests check that the two libraries agree for every combination of proxies, remote, basis and cap, in a random property test and in worked cases.
 
 **Only the quorum figure is authoritative.** `result.present` (and `record.working.holders`) is the answer. It is **not** the sum of the weights of the effective rows from `effectiveRows`: two people sharing one unit count the unit once; a holder with no own row (or who may not be counted) brings no proxy; a cap limits a holder with their proxies; and rows that are superseded or ended do not stand. Do not add up rows to get a quorum; call `computeQuorum`.
 
@@ -144,11 +144,11 @@ const q = computeQuorum({ snapshot: ctx.snapshot, present: p.present, params, ex
 
 ### What AT-3 does not do
 
-- The library files (`src/quorum.ts`, `src/checkin.ts`) have no route, no storage, no screen and no deployment of their own; no clock, so rows carry no time. Your storage adds the time and enforces the unique keys above.
+- The library files (`src/quorum.ts`, `src/checkin.ts`) have no route, no storage, no screen and no deployment of their own; no clock, so rows carry no time. The caller's storage adds the time and enforces the unique keys above.
 - It does not revoke anything. Revoking a superseded proxy in the voter list is for you to do; it only tells you.
 - It does not check the snapshot signature (see above), and does not work out when a proxy expires: that is already done in the file.
 - It does not carry a limit on proxies per holder: the register's limit shows as the proxies in the file.
-- No release: version 0.8.0 has a blank release date in `version.json`.
+- No release: version 0.16.0 has a blank release date in `version.json`.
 
 ### Develop
 
@@ -197,10 +197,10 @@ Two pages in `public/`: **`/attendance/`** for the Organizer and co-organizers a
 - **Staff:** sign in with an e-mailed code; make a list from a **signed Voter List file** or from an **uploaded sheet**; make sessions; mark people present; close a session; download the sheet. "Check the sheet" shows the preview (who will be added, who is left out and why, and the refusal if the server would refuse the sheet); the button that makes the list stays off until a check of the same input has passed, and it sends exactly the request that was checked (an edit, a second check, a sign-out or a late answer while a check or the make is in flight leaves it off; a double press makes one list). Every other button sends to the list and session it was drawn for, and a late answer for another list or session is dropped. A Voter List file has no preview (there is no dry run for it): the page shows the server's plain answer, refusals included.
 - **Voters:** sign in on the list's link with an e-mailed code, see their own rows, and mark themselves present in an online session. A person on the file who may not attend is told the e-mail ID is not on the list.
 - **An uploaded list is always labelled** "Uploaded by the Organizer, not verified by a Voter List" (on the list picker, the head of the page, the upload form, the preview and the voter page). A list from a signed file says it was checked against its signature.
-- **Every value from outside goes in as text** (never as HTML); every write sends the header `x-att: 1`; the policy lets scripts come from this site and, only when a site key is set, from the free Cloudflare Turnstile box. The exact policy and what was tried are in `CHANGELOG.md` (0.14.0) and `SECURITY.md`.
+- **Every value from outside goes in as text** (never as HTML); every write sends the header `x-att: 1`; the policy lets scripts come from this site and from the free Cloudflare Turnstile box (the page loads that box only when a site key is set). The exact policy and what was tried are in `CHANGELOG.md` (0.14.0) and `SECURITY.md`.
 - **No terms yet.** The source's pages linked to a Terms page that this repo does not have. The links are gone until the owner writes terms or chooses where to link. There is no tick box and no "I agree" or "accept" button.
 - **Run it on a machine (test mode only, nothing is sent):** `bun run gen:vars` (fresh random local secrets into the ignored `.dev.vars`), then `bun run dev` and open `http://localhost:8787/attendance/`; the code that would be e-mailed shows on the page. To try a Voter List file, add `SNAPSHOT_PUBLIC_KEY=<the list's public key>` to `.dev.vars`. `bun run build:pages` copies `public/` to `dist/` and stops if any file holds secret-looking text. Deploying is manual and not done.
-- **Not here yet:** the version tests with the commit map (A11), cached public counts (A12), a screen for inviting co-organizers, the erase screen. Tested on a fake page and with the real router; not yet in a real browser, with real Turnstile or on Cloudflare.
+- **Not here yet:** cached public counts (A12), a screen for inviting co-organizers, the erase screen. Tested on a fake page and with the real router; not yet in a real browser, with real Turnstile or on Cloudflare.
 
 ## Hindi (A10, not deployed)
 
@@ -209,7 +209,12 @@ Both pages have a language box (English, हिन्दी). The choice is each
 - **Where it came from.** 177 words and 10 patterns are carried over word for word from the Voter List's `lang/hi.js` (branch `split-source`): only the lines Attendance can show. 97 lines were written for Attendance (the sign-in and mail messages, the import of a signed file and what it refuses, the team messages, the sheet reader's reasons, the refusal of an upload for "Allowed to attend", the page lines of the file import and the upload label). They are in `docs/HINDI-NEW.md` for a native Hindi reader. **No native Hindi reader has read any line of this file yet**, the carried-over lines included (the Voter List's own file said the same).
 - **No Hindi on a notice line.** "Pressing Mark present records ..." (two lines) stays in English. No Hindi line is about consent, agreeing, accepting, rules or permission; a test scans every key, value and pattern.
 - **What is not translated:** the page title, the brand name, the text inside `<noscript>`, the e-mails the server sends, the sheet and the template files, and the messages of the library files (`src/checkin.ts`, `quorum.ts`, `params.ts`: no route, no screen).
-- **Wording.** Three messages about a file that was sent said "your file" and "yours"; they were reworded. The tests that scan for my / mine / your / yours read a written-out list of 45 files (`test/wording-files.ts`).
+- **Wording.** Three messages about a file that was sent used a personal possessive word; they were reworded. The tests that scan for the four possessive words (the list is in `test/scan.ts`) read a written-out list of 45 files (`test/wording-files.ts`) and, since A11, the notes (README, KNOWLEDGE, CHANGELOG, ASSUMPTIONS and the two new files in `docs/`).
+## Notes and versions (A11, not deployed)
+
+- `ASSUMPTIONS.md`: the decisions D1 to D10 of the plan and what this repo does about each, with what is not done. `docs/SNAPSHOT-USE.md`: how a Voter List file is verified and imported. `docs/OPEN-FINDINGS.md`: every open audit finding, everything the audits could not verify and every item not built yet, in one list.
+- **Versions.** This repo has its own numbering (the plan's 0.4.0 is below 0.15.0 and is not used): this package is version 0.16.0. Each entry of `public/version.json` names the commit it was built on, and `MIGRATION-MAP.md` section 7 maps the old Voter List commit hashes named in the carried history to commits of this repo. `test/version.test.ts` checks all of it and needs the whole git history (CI fetches it; a shallow clone fails the test, it does not skip).
+
 All test addresses are `@example.com` or `@sample.example`. All test parameter values are **test inputs, not law**; the worked examples (Australia-, Singapore-, Ireland-shaped) only show the *shape* of each case.
 
 Licence: see `LICENSE`.
