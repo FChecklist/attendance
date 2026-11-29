@@ -34,6 +34,8 @@ How this list was made: the last audit round of each slice decides what is still
 ### A2 (skeleton and CI checks)
 - N3: the vendor lock attests itself: editing a vendored file and its hash in `VENDOR.lock` together passes `check:vendor`.
 - N4: `check-emails` ignores git-ignored files and `bun.lock`, and does not match `x@localhost` or `x@[ip]`.
+- A2 N1: `check-vendor` ignores nested directories and files that are not `.ts`, `.js` or `.mjs`.
+- A2 N2: `check-emails` skips any file that holds a NUL byte, so a deliberate bypass is possible (only UTF-16 is listed above).
 - N5: `bun.lock` still names the workspace `attendance-quorum`.
 - N8: `tsconfig.json` loads the DOM library for the whole project.
 - N9: `check-no-cross-imports` does not cover `Bun.file` or `readFileSync` with `../`, `bun:*` modules or scripts inside HTML.
@@ -56,6 +58,7 @@ How this list was made: the last audit round of each slice decides what is still
 - r1 N8 **(not confirmed)**: whether the standing host seat should have been a migration column; A6 chose the `PERMANENT_HOST_EMAIL` setting, and no written decision was found beyond that.
 
 ### A5 (snapshot intake)
+- N1 (residual): the 7-day `issuedAt` limit only narrows the window. Within 7 days after a Voter List hand-over, a former Organizer's genuine file can still claim an unimported list here, and there is no hand-over in Attendance. SNAPSHOT-USE and CHANGELOG say part of this; it was not in this list.
 - N4: the fingerprint is not injective for U+FFFD (a lone surrogate and U+FFFD give the same hash); no note in `src/vendor/VENDORED.md` yet.
 - N6: a 5,000-person import (625 inserts plus 4 in one batch) has not been run on real D1.
 - N7: the person key uses the squeezed unit text, so re-spelling a flat in a newer file gives the same person a new key (stated in KNOWLEDGE and in `docs/SNAPSHOT-USE.md` in A11).
@@ -70,6 +73,7 @@ How this list was made: the last audit round of each slice decides what is still
 - Earlier A6 notes with no later change: r1 N8 (rate rows and audit lines keep the 12-hex private code after an erase; documented in `src/erase.ts`); r1 N9 (a body with no Content-Length is read fully before its length is checked); r1 N10 (logout deletes the session the token belongs to in either cookie slot); r2 N5 (a person re-added by a later file gets the old member session back, harmless); r2 N6 (`rate_hits` writes use up the D1 quota); r3 N1 (places cost nothing under IPv6); r5 N2 (the sizing sentence "members' pool = MAIL_DAILY_CAP minus 20" is exact only for a cap of 40 or more). r1 N5 (the "36 individually broken checks" claim cannot be reproduced) and r3 N7 and r4 N6 (test coverage of pool abuse) **(not confirmed)**.
 
 ### A7 (core)
+- N3: after an erase the Organizer gets 401, not 410.
 - N1 **(not confirmed)**: the CHANGELOG counts the redundant guards in the mark batch differently from the code; no count was recounted.
 - N2: the database does not refuse a mark on a closed session (SECURITY says so plainly).
 - N4: `listSessions` and the public lists run one or two queries per session (up to 200 and 100), which may meet D1's query limits on a free plan.
@@ -98,6 +102,7 @@ How this list was made: the last audit round of each slice decides what is still
 
 ### AT-2 and AT-3 (the quorum and check-in library)
 - AT-2 r2: the first holder of a duplicated proxy is chosen by e-mail sort order, and README says only "first holder" (N1); on the weight basis a proxied principal whose unit was already counted is not a person for the floor and README does not say so (N2); `expectedProxyEvent` is checked on a version 2 file even when proxies are ignored (N3) and a white-space-only value is accepted (N4); `attempt` has no effect on the arithmetic (N5); `presentListHash` is an unsalted hash and personal data, and free text in `source` goes into the record (N6); `result.asOf` is the snapshot's date, not the meeting's (N7); a principal present remotely when remote is ignored still has their proxy counted (N8); action names such as `same_day_next_week` are law-shaped labels (N9). AT-2 r1 N7 (sparse `present` arrays skip holes silently) has no later mention.
+- AT-3 N3: `effective` can show a proxy row whose holder has no row. AT-3 N4: `effective` does not collapse shared units, so a caller that sums it overcounts.
 - AT-3: `countedHash` is an unsalted hash, guessable for small lists (documented); a proxy row whose holder has no row of their own keeps its stored mode and nothing counts it; earlier notes with no later mention: one stale row blocks the whole quorum when the register changes (fail closed), duplicate `present` entries merge `proxiesConfirmed` by union, rows have no integrity protection (the caller must keep them trustworthy), and `src/checkin.ts` uses a dummy holder address.
 
 ## 3. What the audits could not verify
