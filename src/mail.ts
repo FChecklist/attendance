@@ -1,0 +1,85 @@
+// A6: the mail outbox and the one place that hands a message to a provider. Trimmed from voter-list src/auth.ts (sendMail, deliver, mailPools, fromHeader).
+// Differences from the source: no default sender (MAIL_FROM must be set, so no address of ours is baked into the code), a row can carry list_id (a member's code mail
+// is tied to its list so the Organizer erase removes it), the daily pools are two (staff, members) and the per-list "newcomer" rule is gone (a member must already be on the list).
+// NOTHING IS SENT unless the secrets for a provider AND MAIL_FROM are set. TEST_MODE (only when `testMode(env)` agrees: src/mode.ts) queues the row and sends nothing.
+import { HttpError } from "./errors";
+import type { Env } from "./db";
+import { testMode } from "./mode";
+
+export type MailKind = "otp-staff" | "otp-member";
+const MEMBER_KINDS: MailKind[] = ["otp-member"];
+
+/** Two pools a day: members (everything minus the staff reserve) and staff (sign-in codes). Neither can use the other's. */
+export function mailPools(env: Env) {
+  const num = (v: string | undefined, d: number) => { const n = v === undefined || String(v).trim() === "" ? d : Number(v); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : d; };   // a mistyped setting falls back to the default
+  const cap = num(env.MAIL_DAILY_CAP, 80);
+  const staff = cap <= 1 ? cap : Math.min(Math.floor(cap / 2), num(env.MAIL_STAFF_RESERVE, 20));   // the staff reserve never takes more than half of the day
+  return { cap, staff, members: Math.max(0, cap - staff) };
+}
+
+const CF_ID = /^[0-9a-f]{32}$/i;   // a Cloudflare account id is 32 hex characters; anything else counts as not set
+const cfRoute = (env: Env): boolean => !!env.CF_EMAIL_TOKEN && CF_ID.test((env.CF_ACCOUNT_ID ?? "").trim());
+/** A provider is set up (Cloudflare Email Service, or Resend as the older route) AND a sender is named. */
+export const mailConfigured = (env: Env): boolean => (cfRoute(env) || !!env.RESEND_API_KEY) && !!(env.MAIL_FROM ?? "").trim();
+
+/** The From header: a display name is always quoted, so a name with a comma or other special character cannot break the header. */
+export function fromHeader(env: Env): string {
+  const raw = (env.MAIL_FROM ?? "").trim();
+  const m = /^([^<>]*?)\s*<([^<>\s]+)>$/.exec(raw);
+  if (!m) return raw.replace(/[\u0000-\u001f\u007f]/g, "");
+  const name = m[1]!.replace(/["\u0000-\u001f\u007f\\]/g, " ").replace(/\s+/g, " ").trim();
+  return name ? `"${name}" <${m[2]}>` : m[2]!;
+}
+function fromObject(env: Env): string | { address: string; name: string } {
+  const h = fromHeader(env);
+  const m = /^"(.*)" <([^<>\s]+)>$/.exec(h);
+  return m ? { address: m[2]!, name: m[1]! } : h;
+}
+
+/** Hands one message to the provider. True only when the provider accepted it. The only place in the repo that opens a network connection for mail. */
+async function deliver(env: Env, to: string, subject: string, text: string): Promise<boolean> {
+  if (cfRoute(env)) {
+    const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${(env.CF_ACCOUNT_ID ?? "").trim()}/email/sending/send`, { signal: AbortSignal.timeout(10_000), method: "POST", headers: { authorization: "Bearer " + env.CF_EMAIL_TOKEN, "content-type": "application/json" }, body: JSON.stringify({ from: fromObject(env), to: [to], subject, text }) });
+    if (!r.ok) return false;
+    const j = await r.json().catch(() => null) as { success?: boolean; result?: { delivered?: unknown; queued?: unknown } } | null;
+    if (j?.success !== true) return false;
+    const res = j.result;
+    return Array.isArray(res?.delivered) && Array.isArray(res?.queued) ? res.delivered.length + res.queued.length > 0 : true;
+  }
+  const r = await fetch("https://api.resend.com/emails", { signal: AbortSignal.timeout(10_000), method: "POST", headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" }, body: JSON.stringify({ from: fromHeader(env), to: [to], subject, text }) });
+  return r.ok;
+}
+
+/** What is kept in the outbox for a message. A sign-in code is a password for ten minutes: it is mailed, never stored (only in test mode, where nothing is mailed and a test must read it). */
+const outboxText = (env: Env, text: string) => (testMode(env) ? text : text.replace(/\b\d{6}\b/g, "[code not stored]"));
+
+/**
+ * Queue one message and, only if a provider is configured and this is not test mode, hand it over. `to` must already be in the one normal form (`addressOf`).
+ * `listId` ties a member's mail to its list (the erase removes it; the database refuses it for an erased list). Throws HttpError for "not set up", "capped", "failed".
+ */
+export async function sendMail(env: Env, to: string, subject: string, body: string, kind: MailKind, listId: string | null, now: number): Promise<void> {
+  if (!testMode(env) && !mailConfigured(env)) throw new HttpError(503, "E-mail is not set up on this server yet.", "mail_not_configured");
+  const p = mailPools(env);
+  const dayStart = now - (now % 86_400_000);
+  const member = MEMBER_KINDS.includes(kind), limit = member ? p.members : p.staff;
+  const KL = MEMBER_KINDS.map((k) => "'" + k + "'").join(",");
+  const subj = outboxText(env, subject), text = outboxText(env, body);
+  let status: "queued" | "sent" | "failed" | "capped" = "queued";
+  if (testMode(env)) {
+    await env.DB.prepare("INSERT INTO mail_outbox (to_addr, subject, body, kind, status, created_at, list_id) VALUES (?, ?, ?, ?, 'queued', ?, ?)").bind(to, subj, text, kind, now, listId).run();
+    return;
+  }
+  // The slot is claimed and counted in ONE statement, so a burst of requests cannot overshoot the day's allowance (a row stays 'queued' until the provider answers).
+  const claim = await env.DB.prepare("INSERT INTO mail_outbox (to_addr, subject, body, kind, status, created_at, list_id) SELECT ?, ?, ?, ?, 'queued', ?, ? WHERE (SELECT COUNT(*) FROM mail_outbox WHERE (status = 'sent' OR (status = 'queued' AND created_at >= ?)) AND created_at >= ? AND kind " + (member ? "IN" : "NOT IN") + " (" + KL + ")) < ?")
+    .bind(to, subj, text, kind, now, listId, now - 600_000, dayStart, limit).run();   // a claim nobody answered for 10 minutes stops counting
+  if (!claim.meta?.changes) status = "capped";
+  else {
+    try { status = (await deliver(env, to, subject, body)) ? "sent" : "failed"; } catch { status = "failed"; }
+    try { await env.DB.prepare("UPDATE mail_outbox SET status = ? WHERE id = ?").bind(status, claim.meta.last_row_id).run(); } catch { /* the row stays 'queued' and stops counting after 10 minutes */ }
+  }
+  if (status === "capped") {
+    await env.DB.prepare("INSERT INTO mail_outbox (to_addr, subject, body, kind, status, created_at, list_id) VALUES (?, ?, ?, ?, 'capped', ?, ?)").bind(to, subj, text, kind, now, listId).run();
+    throw new HttpError(503, "E-mail is taking a short rest. Please try again a little later, or tomorrow.", "mail_capped");
+  }
+  if (status === "failed") throw new HttpError(502, "The e-mail could not be sent. Please try again in a few minutes.", "mail_failed");
+}

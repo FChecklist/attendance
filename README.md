@@ -2,7 +2,7 @@
 
 Townhall Records: attendance product (separate repo).
 
-## AT-2: quorum service (not released; this package is version 0.10.0)
+## AT-2: quorum service (not released; this package is version 0.11.0)
 
 A small, pure TypeScript library that works out whether a meeting or election has **quorum**. It reads an eligibility snapshot (version 1 or 2), the list of people who are present, and the quorum values you give it, and returns the answer **together with its working**, as a canonical record with a hash that can be written in a log.
 
@@ -165,6 +165,10 @@ bun run test
 ## Snapshot intake (A5, not deployed)
 
 `importSnapshot` (`src/intake.ts`) turns a signed Voter List snapshot into an Attendance list. The Voter List public key is **pinned** in the setting `SNAPSHOT_PUBLIC_KEY`; a file signed by any other key, changed after signing, unsigned, or with a field the schema does not know is refused. Only a **version 3** file is taken, and only when the signed-in e-mail is the one it was `issuedTo`. Versions 1 and 2 verify (`verifySnapshot`) but are refused for the intake: they say nobody was issued to, and carry no list name. The same file twice changes nothing; a newer file is a new snapshot and old sessions keep their own people; an older file is refused; a later file for the same list must come from the same Organizer; an erased list takes nothing. The audit line `snapshot.imported` holds the fingerprint and a count, no address and no name. `fromSnapshotRoute` is the handler for `POST /api/attendance/lists/from-snapshot`; there is no router yet, so nothing mounts it. A snapshot file is personal data (names and e-mail IDs): never commit one (`*.snapshot.json` is ignored; the test files are made up).
+
+## Sign-in and routes (A6, not deployed)
+
+`src/router.ts` answers the sign-in, team and snapshot-import routes (CHANGELOG 0.11.0 lists them). Staff (Organizer, co-organizers) sign in by e-mailed code; a voter signs in on the list's link, and only if their e-mail ID is on the list. Settings: `SIGNING_KEY`, `PEPPER` (own, generated, never shared with Voter List), `SNAPSHOT_PUBLIC_KEY`, `ORGANIZERS` (e-mail IDs that may start a list), `PERMANENT_HOST_EMAIL` (optional), and for mail `CF_EMAIL_TOKEN` + `CF_ACCOUNT_ID` (or `RESEND_API_KEY`) + `MAIL_FROM`. **Without those mail secrets nothing is sent and sign-in answers "not set up".** `TEST_MODE=1` is for a developer machine only and is ignored over https or when a mail or Turnstile secret is set. A first import refuses a file issued more than 7 days ago.
 
 All test addresses are `@example.com` or `@sample.example`. All test parameter values are **test inputs, not law**; the worked examples (Australia-, Singapore-, Ireland-shaped) only show the *shape* of each case.
 
