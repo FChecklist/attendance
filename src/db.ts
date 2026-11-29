@@ -16,6 +16,8 @@ export interface Env {
   SIGNING_KEY: string;
   /** Secret mixed into private codes and session hashes. Never the Voter List pepper; generated, never the test value. */
   PEPPER: string;
+  /** The Voter List public key (base64url, from its GET /api/public-key), PINNED here. A snapshot is accepted only if signed by exactly this key (src/snapshot.ts). Unset = every snapshot is refused. One key only: a rotation plan is decision D5. */
+  SNAPSHOT_PUBLIC_KEY?: string;
   /** "1" only on a developer machine: relaxes Secure cookies and never sends real mail. */
   TEST_MODE?: string;
   /** The older mail route (Resend). Used only when the Cloudflare Email Service secrets below are not set. */

@@ -1,6 +1,11 @@
-// Reads an eligibility snapshot (v1 or v2) and checks its SHAPE and internal consistency.
-// It does NOT check the Ed25519 signature or the fingerprint: it has no trusted public key. The caller must do that (see README).
+// Reads an eligibility snapshot (v1 or v2) and checks its SHAPE and internal consistency (`readSnapshot`, for the quorum and check-in libraries).
+// `readSnapshot` does NOT check the Ed25519 signature or the fingerprint: it has no trusted public key. The caller must do that: `verifySnapshot` below does it against a pinned key.
+// A5 adds, at the end of this file: `verifySnapshot` (v1, v2, v3, pinned key) and `readSnapshotV3` (the strict reading the intake uses).
 import type { Problem } from "./types";
+import { canonical } from "./vendor/canonical";
+import { sha256Hex, verifyMessage } from "./vendor/crypto";
+import { squeeze, unitKey } from "./vendor/text";
+import { addressOf } from "./person";
 
 export interface SnapPerson {
   emailId: string; unit: string; canVote: boolean; canAttend: boolean; weightMilli: number;
@@ -102,4 +107,138 @@ export function readSnapshot(data: unknown): { ok: true; snapshot: Snapshot } | 
   }
   if (problems.length) return { ok: false, problems };
   return { ok: true, snapshot: { version: v, asOf: data.asOf as string, listId: data.listId as string, proxyEvent: v === 2 ? (data.proxyEvent as string) : null, fingerprint: data.snapshotFingerprint as string, frozenListFingerprint: (fl as Record<string, unknown>).fingerprint as string, people } };
+}
+
+// ====================================================================================================================================
+// A5: verification against a PINNED key, and the strict reading of a version 3 file for the intake (src/intake.ts).
+// `readSnapshot` above (shape check of v1 and v2 for the quorum library) is unchanged.
+// ====================================================================================================================================
+export const SNAPSHOT_VERSIONS = [1, 2, 3] as const;
+/** Most bytes of a snapshot file we read (a person line is about 450 bytes, so this is far more than 5000 people). */
+export const MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024;
+/** Most people on one imported list. The batch to the database is chunked (src/intake.ts), so this is a cost limit, not a database limit. */
+export const MAX_SNAPSHOT_PEOPLE = 5000;
+
+const bodyOf = (d: Record<string, unknown>): Record<string, unknown> => { const { snapshotFingerprint: _f, signature: _s, ...body } = d; return body; };
+// Each version has its own prefix, so a version 2 file can never be passed off as version 1 (or the other way round) by changing the number.
+const fingerprintOf = (version: number, body: unknown): Promise<string> => sha256Hex(`voter-list/snapshot/v${version}\n` + canonical(body));
+const sigMessage = (version: number, listId: string, fp: string) => `voter-list/snapshot-sig/v${version}\n${listId}\n${fp}`;
+export const snapshotFingerprint = (doc: Record<string, unknown>): Promise<string> => fingerprintOf(doc.snapshotVersion as number, bodyOf(doc));
+
+/**
+ * What the intake runs first, for version 1, 2 and 3 alike (the same rules as `verifySnapshot` in voter-list `src/checks.ts`).
+ * `pinnedPublicKey` is the Voter List public key from OUR configuration (GET /api/public-key of Voter List, copied once); the key written inside the
+ * file is compared with it and never trusted on its own. No pinned key = nothing verifies.
+ */
+export async function verifySnapshot(doc: unknown, pinnedPublicKey: unknown): Promise<{ ok: boolean; problem: string }> {
+  if (typeof pinnedPublicKey !== "string" || pinnedPublicKey.length === 0) return { ok: false, problem: "no trusted key is configured" };
+  if (!isObj(doc)) return { ok: false, problem: "not a snapshot" };
+  const version = doc.snapshotVersion;
+  if (!(SNAPSHOT_VERSIONS as readonly unknown[]).includes(version)) return { ok: false, problem: "unknown snapshotVersion" };
+  const sg = doc.signature;
+  if (!isObj(sg) || typeof sg.sig !== "string" || !sg.sig || typeof doc.snapshotFingerprint !== "string") return { ok: false, problem: "unsigned" };
+  if (sg.algorithm !== "Ed25519") return { ok: false, problem: "unknown algorithm" };
+  if (sg.publicKey !== pinnedPublicKey) return { ok: false, problem: "signed with a key that is not the trusted key" };
+  if (typeof doc.listId !== "string") return { ok: false, problem: "the snapshot cannot be read" };
+  let fp: string;
+  try { fp = await fingerprintOf(version as number, bodyOf(doc)); } catch { return { ok: false, problem: "the snapshot cannot be read" }; }
+  if (fp !== doc.snapshotFingerprint) return { ok: false, problem: "fingerprint does not match the content" };
+  if (!(await verifyMessage(pinnedPublicKey, sigMessage(version as number, doc.listId, fp), sg.sig))) return { ok: false, problem: "bad signature" };
+  return { ok: true, problem: "" };
+}
+
+/** What Attendance keeps of a person in a version 3 file. Weight, dues, arrears and proxies are not read (PLAN-AT1 section 3). */
+export interface ImportPerson {
+  emailId: string; name: string; unit: string; unitKey: string;
+  /** null when the file's capacity is "Proxy": att_people cannot hold it (A4 CHECK). */
+  capacity: "Owner" | "Co-owner" | "Tenant" | "Member" | null;
+  canAttend: boolean;
+}
+export interface ImportSnapshotV3 {
+  version: 3; asOf: string; listId: string; fingerprint: string; frozenFingerprint: string; frozenCutoffAt: number;
+  /** The e-mail ID the file was issued to, in the one normal form (`addressOf`). */
+  issuedTo: string;
+  list: { name: string; country: string; tzOffsetMin: number };
+  people: ImportPerson[];
+}
+
+const DB_CAPACITY = new Set(["Owner", "Co-owner", "Tenant", "Member"]);
+const isInt = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x);
+const exact = (o: Record<string, unknown>, required: string[], optional: string[] = []): string | null => {
+  for (const k of required) if (!(k in o)) return "is missing a field";
+  for (const k of Object.keys(o)) if (!required.includes(k) && !optional.includes(k)) return "has a field we do not know";
+  return null;
+};
+const STAMP = "Please send the file exactly as it was issued.";
+
+/**
+ * Strict reading of a VERIFIED version 3 file, against `docs/snapshot-v3.json` of voter-list: every object has exactly the fields of the schema (an extra
+ * field is refused, even in a signed file), every type is checked, and the counts must agree with the people. The message is plain and never holds a value from the file.
+ */
+export function readSnapshotV3(doc: unknown): { ok: true; snapshot: ImportSnapshotV3 } | { ok: false; message: string } {
+  const no = (what: string) => ({ ok: false as const, message: `The voter list file ${what}, so we have not used it. ${STAMP}` });
+  if (!isObj(doc)) return no("is not in the shape we expect");
+  const top = exact(doc, ["snapshotVersion", "asOf", "listId", "event", "frozenList", "rules", "issuedAt", "issuedTo", "list", "people", "counts", "snapshotFingerprint", "signature"], ["proxyEvent"]);
+  if (top) return no(top);
+  if (doc.snapshotVersion !== 3) return no("is not version 3");
+  if ("proxyEvent" in doc && !(typeof doc.proxyEvent === "string" && doc.proxyEvent.length > 0)) return no("names a meeting in a way we cannot read");
+  if (typeof doc.asOf !== "string" || !isRealDate(doc.asOf)) return no("has a date (asOf) that is missing or not a real date");
+  if (typeof doc.listId !== "string" || doc.listId.length < 1 || doc.listId.length > 200) return no("does not say which list it belongs to");
+  if (typeof doc.snapshotFingerprint !== "string" || !HEX64.test(doc.snapshotFingerprint)) return no("has no valid fingerprint");
+  if (!isInt(doc.issuedAt)) return no("has no valid issue time");
+  const issuedTo = addressOf(doc.issuedTo);
+  if (!issuedTo) return no("does not say, in a way we can read, who it was issued to");
+
+  const ev = doc.event;
+  if (!isObj(ev) || exact(ev, ["name", "type"]) || typeof ev.name !== "string" || (ev.type !== "meeting" && ev.type !== "election")) return no("has a meeting or election entry we cannot read");
+  const fl = doc.frozenList;
+  if (!isObj(fl) || exact(fl, ["id", "seq", "fingerprint", "cutoffAt", "auditSeq"]) || typeof fl.id !== "string" || !isInt(fl.seq) || fl.seq < 1
+    || typeof fl.fingerprint !== "string" || !HEX64.test(fl.fingerprint) || !isInt(fl.cutoffAt) || !isInt(fl.auditSeq) || fl.auditSeq < 1) return no("does not carry the frozen list in a way we can read");
+  const ru = doc.rules;
+  if (!isObj(ru) || exact(ru, ["weightMode", "duesEnabled", "duesCutoff", "duesDatesKept"]) || (ru.weightMode !== "equal" && ru.weightMode !== "unequal")
+    || typeof ru.duesEnabled !== "boolean" || typeof ru.duesDatesKept !== "boolean" || !(ru.duesCutoff === null || (typeof ru.duesCutoff === "string" && DATE.test(ru.duesCutoff)))) return no("has rules we cannot read");
+  const li = doc.list;
+  if (!isObj(li) || exact(li, ["name", "country", "tzOffsetMin"]) || typeof li.name !== "string" || typeof li.country !== "string" || !isInt(li.tzOffsetMin)) return no("has a list entry we cannot read");
+  const listName = squeeze(li.name), country = squeeze(li.country);
+  if (listName.length < 2 || listName.length > 120) return no("gives a list name that is too short or too long");
+  if (country.length > 100) return no("gives a country that is too long");
+  if (li.tzOffsetMin < -720 || li.tzOffsetMin > 840) return no("gives a time zone that is not real");
+
+  if (!Array.isArray(doc.people)) return no("has no list of people");
+  if (doc.people.length < 1) return no("has nobody on the list");
+  if (doc.people.length > MAX_SNAPSHOT_PEOPLE) return { ok: false, message: `This voter list file has more than ${MAX_SNAPSHOT_PEOPLE} people, which is more than we take in one file. Nothing was imported.` };
+  const people: ImportPerson[] = [];
+  const seen = new Set<string>();
+  let canVote = 0, canAttend = 0, inArrears = 0;
+  for (const raw of doc.people as unknown[]) {
+    if (!isObj(raw) || exact(raw, ["emailId", "name", "unit", "capacity", "canVote", "canAttend", "weightMilli", "weightBasis", "arrears", "proxyFor"], ["proxiesFor"])) return no("has a person line we cannot read");
+    const email = addressOf(raw.emailId);
+    if (!email) return no("has a person whose e-mail ID does not look like an address");
+    if (typeof raw.name !== "string" || typeof raw.unit !== "string" || typeof raw.capacity !== "string") return no("has a person line we cannot read");
+    const name = squeeze(raw.name), unit = squeeze(raw.unit);
+    if (name.length > 200) return no("has a name that is too long");
+    if (unit.length < 1 || unit.length > 100) return no("has a person with no unit, or a unit that is too long");
+    const uk = unitKey(unit);
+    if (!uk) return no("has a person whose unit has no letters or digits");
+    if (typeof raw.canVote !== "boolean" || typeof raw.canAttend !== "boolean") return no("has a person with no canVote or canAttend");
+    if (!isInt(raw.weightMilli) || raw.weightMilli < 0) return no("has a person with a weight we cannot read");
+    if (!(raw.weightBasis === null || raw.weightBasis === "head" || raw.weightBasis === "unit" || raw.weightBasis === "share")) return no("has a person with a weight basis we cannot read");
+    if (!(raw.arrears === null || typeof raw.arrears === "boolean")) return no("has a person with an arrears flag we cannot read");
+    if (!(raw.proxyFor === null || typeof raw.proxyFor === "string")) return no("has a proxy entry we cannot read");
+    if ("proxiesFor" in raw && !(Array.isArray(raw.proxiesFor) && raw.proxiesFor.length >= 1 && raw.proxiesFor.every((x) => typeof x === "string"))) return no("has a list of proxies we cannot read");
+    if (raw.capacity !== "Proxy" && !DB_CAPACITY.has(raw.capacity)) return no("has a person with a capacity we do not know");
+    const dupe = uk + "\n" + email;
+    if (seen.has(dupe)) return no("has the same person twice");
+    seen.add(dupe);
+    if (raw.canVote) canVote++;
+    if (raw.canAttend) canAttend++;
+    if (raw.arrears === true) inArrears++;
+    people.push({ emailId: email, name, unit, unitKey: uk, capacity: raw.capacity === "Proxy" ? null : (raw.capacity as ImportPerson["capacity"]), canAttend: raw.canAttend });
+  }
+  const c = doc.counts;
+  if (!isObj(c) || exact(c, ["people", "canVote", "canAttend", "inArrears"])) return no("has counts we cannot read");
+  if (c.people !== people.length || c.canVote !== canVote || c.canAttend !== canAttend || c.inArrears !== inArrears) return no("has counts that do not match the people in it");
+  const sg = doc.signature;
+  if (!isObj(sg) || exact(sg, ["algorithm", "publicKey", "sig"])) return no("has a signature entry we cannot read");
+  return { ok: true, snapshot: { version: 3, asOf: doc.asOf, listId: doc.listId, fingerprint: doc.snapshotFingerprint, frozenFingerprint: fl.fingerprint as string, frozenCutoffAt: fl.cutoffAt as number, issuedTo, list: { name: listName, country, tzOffsetMin: li.tzOffsetMin }, people } };
 }
