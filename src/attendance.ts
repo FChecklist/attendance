@@ -13,7 +13,7 @@
 //     moment give one mark and the plain answer.
 //   * The signed audit lines hold private codes and ids only: no address, no name, and (changed from the source) no flat. `closed_at` is set in the same UPDATE that closes a session.
 //   * The sheet: every exported cell that could start a spreadsheet formula (also after white space or an invisible character) is written with a leading apostrophe.
-// Not here (later slices): the roster upload (A8), the template, the public cache rules (A12), the erase route.
+// Not here: the roster upload and the template (A8: src/roster.ts, src/template.ts), the public cache rules (A12), the erase route.
 import { commit, guardChanged, guardExists, guardMissing, pseudonym, staffActor } from "./audit";
 import { uid, type D1Stmt, type Env } from "./db";
 import { ERR, MODE_WORDS } from "./error-messages";
@@ -110,7 +110,7 @@ async function sessionOf(env: Env, listId: string, id: string): Promise<SessionR
 }
 
 /** Free text shown on public pages: control characters are removed before anything else. */
-const noControls = (v: unknown) => String(v ?? "").replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g, "");
+export const noControls = (v: unknown) => String(v ?? "").replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g, "");
 
 export interface SessionInput { title?: unknown; startsAt?: unknown; place?: unknown; mode?: unknown }
 

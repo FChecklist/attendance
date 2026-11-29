@@ -1,9 +1,10 @@
-// Ported from voter-list test/attendance-round8.test.ts (A7): blocks 1 and 2.
-//   1 the public session list shows no title or place for any kind of list     (a Voter List here; the four uploaded-sheet tests are A8)
+// Ported from voter-list test/attendance-round8.test.ts (A7, A8): blocks 1 and 2.
+//   1 the public session list shows no title or place for any kind of list     (a Voter List here (A7) and a list made from an uploaded sheet (A8))
 //   2 an e-mail ID is one person however it is typed
 // Block 3 (cache rules) is A12 (this router answers every request no-store) and block 4 (version and commits) is rewritten by A11. See TEST-MAP.md.
 // Block 2 changed in one way that is a decision, not an accident: ONE address normal form (`addressOf`, src/person.ts) is used everywhere. White space and capitals are tidied, as before; a typed
 // "mailto:" or a trailing comma is NOT turned into an address (the source's cleanEmail did): it is refused, so it is no person at all. The sign-in already refuses such text (A6).
+// The vendored sheet reader still mends those in an UPLOADED sheet (it is the Voter List's reader), and the upload then keeps only what `addressOf` accepts: see the last test of block 2.
 import { describe, expect, test } from "bun:test";
 import { pseudonym } from "../src/audit";
 import * as attendance from "../src/attendance";
@@ -21,12 +22,59 @@ async function voterList(h: Harness) {
   expect(made.status).toBe(201);
   return { jar, sid, slug, aid: made.json.session.id as string };
 }
+const SHEET = "Flat / House / Member ID,Name,E-mail ID\nA-1,Asha Sample,asha@sample.example\nB-2,Bharat Sample,bharat@sample.example\n";
+/** A list made from an uploaded sheet, with one online session. */
+async function sheetList(h: Harness) {
+  const jar = await h.staff("solo@sample.example");
+  const up = await h.call("POST", "/api/attendance/rosters", { title: "Spring list", format: "paste", text: SHEET }, jar);
+  expect(up.status).toBe(201);
+  const sid = up.json.list.id as string, slug = (up.json.list.link as string).split("/").pop()!;
+  const made = await h.call("POST", `/api/lists/${sid}/attendance/sessions`, { title: "Spring meeting", startsAt: "2026-12-05T18:00", place: "Hall", mode: "online" }, jar);
+  expect(made.status).toBe(201);
+  return { jar, sid, slug, aid: made.json.session.id as string };
+}
 const publicUrls = (slug: string, aid: string) => [`/api/v/${slug}/attendance`, `/api/v/${slug}/attendance/${aid}`];
 const oneOf = (r: { json: any }) => (r.json.sessions ? r.json.sessions[0] : r.json.session);
 
 // ------------------------------------------------------------------------------------------------------------------ 1
 describe("1. the public session list shows no title or place for any kind of list", () => {
-  // (the four tests of a list made from an uploaded sheet are A8: there is no upload list in this slice)
+  test("a list made from an uploaded sheet: a stranger sees no title and no place, on both routes; time, how, state and counts stay", async () => {
+    const h = await makeHarness(); const s = await sheetList(h);
+    for (const url of publicUrls(s.slug, s.aid)) {
+      const r = await h.call("GET", url); expect(r.status, url).toBe(200);
+      for (const word of ["Spring meeting", "Hall"]) expect(r.text, url).not.toContain(word);
+      expect(oneOf(r), url).toMatchObject({ id: s.aid, startsAt: "2026-12-05T18:00", mode: "online", modeText: "Online", status: "open", counts: { eligible: 2, present: 0 } });
+      expect(oneOf(r)).not.toHaveProperty("title"); expect(oneOf(r)).not.toHaveProperty("place");
+    }
+  });
+
+  test("a list made from an uploaded sheet: signed in with a code but not on the list still sees neither", async () => {
+    // changed (A6): a person who is not on the list cannot sign in at all (no code is sent), so the person here is on the list but may not attend: the sheet says No under "Allowed to attend"
+    const h = await makeHarness(); const jar = await h.staff("solo@sample.example");
+    const withCol = await h.call("POST", "/api/attendance/rosters", { title: "Spring list two", format: "paste", text: "Flat / House / Member ID,Name,E-mail ID,Allowed to attend\nA-1,Asha Sample,asha@sample.example,Yes\nC-3,Chitra Nope,chitra@sample.example,No\n" }, jar); expect(withCol.status).toBe(201);
+    expect(withCol.json).toMatchObject({ added: 2, cannotAttend: 1 });
+    const sid = withCol.json.list.id as string, slug = (withCol.json.list.link as string).split("/").pop()!;
+    const aid = (await h.call("POST", `/api/lists/${sid}/attendance/sessions`, { title: "Spring meeting", startsAt: "2026-12-05T18:00", place: "Hall", mode: "online" }, jar)).json.session.id as string;
+    const stranger = await h.member(slug, "chitra@sample.example");
+    for (const url of publicUrls(slug, aid)) { const r = await h.call("GET", url, undefined, stranger); expect(r.status).toBe(200); expect(r.text, url).not.toContain("Spring meeting"); expect(r.text, url).not.toContain("Hall"); }
+  });
+
+  test("a list made from an uploaded sheet: a voter who is on it and signed in for its link sees the title and place, and that answer is never cached", async () => {
+    const h = await makeHarness(); const s = await sheetList(h);
+    const asha = await h.member(s.slug, "asha@sample.example");
+    for (const url of publicUrls(s.slug, s.aid)) {
+      const r = await h.call("GET", url, undefined, asha);
+      expect(oneOf(r), url).toMatchObject({ id: s.aid, title: "Spring meeting", place: "Hall" });
+      const cc = String(r.headers.get("cache-control")); expect(cc).toContain("no-store"); expect(cc).not.toContain("public"); expect(String(r.headers.get("vary")).toLowerCase()).toContain("cookie");
+    }
+  });
+
+  test("the team's own page of a list made from an uploaded sheet still shows the title and the place", async () => {
+    const h = await makeHarness(); const s = await sheetList(h);
+    const r = await h.call("GET", `/api/lists/${s.sid}/attendance/sessions`, undefined, s.jar);
+    expect(r.json.sessions[0]).toMatchObject({ title: "Spring meeting", place: "Hall" });
+  });
+
   test("a Voter List is unchanged: a stranger sees neither, a voter who is on it and signed in sees both, the team sees both", async () => {
     const h = await makeHarness(); const s = await voterList(h);
     for (const url of publicUrls(s.slug, s.aid)) { const r = await h.call("GET", url); expect(r.text, url).not.toContain("Annual meeting"); expect(r.text, url).not.toContain("Club house"); }
@@ -119,5 +167,16 @@ describe("2. an e-mail ID is one person however it is typed", () => {
     const f = await family();
     expect((await f.h.call("POST", `/api/lists/${f.sid}/attendance/sessions/${f.aid}/mark`, { voterId: f.c3 }, f.jar)).status).toBe(200);
     expect(marked(f)).toEqual([{ person_key: f.c3, marked_by: await pseudonym(f.h.env, "organizer@sample.example") }]);
+  });
+
+  // The sheet-upload part of the source's "stored tidied by the enrol and upload paths" test (A7 kept only the snapshot part).
+  test("a sheet upload stores the e-mail ID tidied (spaces, capitals, a +tag, mailto: and a trailing comma are mended by the sheet reader), in the one normal form, and finds both flats", async () => {
+    const h = await makeHarness(); const jar = await h.staff("solo@sample.example");
+    const text = "Flat / House / Member ID,Name,E-mail ID\nF-6,Fatima Sheet, FATIMA+Tag@Sample.Example \nG-7,Gita Sheet,mailto:fatima+tag@sample.example,\nH-8,Hari Sheet,hari@sample.example\n";
+    const up = await h.call("POST", "/api/attendance/rosters", { title: "Another list", format: "paste", text }, jar); expect(up.status).toBe(201);
+    expect(h.raw.query("SELECT unit, email_id FROM att_people ORDER BY unit").all()).toEqual([{ unit: "F-6", email_id: "fatima+tag@sample.example" }, { unit: "G-7", email_id: "fatima+tag@sample.example" }, { unit: "H-8", email_id: "hari@sample.example" }]);
+    const list = (await attendance.getList(h.env, up.json.list.id))!;
+    for (const typed of ["fatima+tag@sample.example", "  Fatima+Tag@Sample.Example ", "FATIMA+TAG@SAMPLE.EXAMPLE"]) expect((await attendance.myRows(h.env, list, typed)).rows.map((r) => r.unit).sort(), typed).toEqual(["F-6", "G-7"]);
+    expect((await attendance.myRows(h.env, list, "fatima@sample.example")).rows).toEqual([]);   // a +tag is part of the e-mail ID
   });
 });

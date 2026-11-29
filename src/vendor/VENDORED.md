@@ -10,7 +10,7 @@ Copied from the voter-list repository, branch `split-source`, commit and hashes 
 | masking.ts | no | shared contract: both products must mask alike |
 | csv.ts | no | CSV reading (RFC 4180, delimiter sniffing) and writing with formula-injection defusing |
 | text.ts | `Cleaned.problem` typed `string or undefined` | the cleaning functions (`cleanEmail`, `squeeze`, `unitKey`, ...); only a type line, for `exactOptionalPropertyTypes` |
-| xlsx.ts | import `./vendor/zip` -> `./zip` | the .xlsx reader and the template. The template still has the Weight, Dues paid on and Reason headings, which the cut importer reports as unknown columns |
+| xlsx.ts | import `./vendor/zip` -> `./zip` | the .xlsx reader (read by `uploadRoster`, A8). Its template (`buildTemplateXlsx`, `TEMPLATE_HEADERS`, `TEMPLATE_CSV`) is the Voter List's, with eleven headings, six of which Attendance never reads; **since A8 nothing serves it**: the blank sheet Attendance gives out is `src/template.ts` (five headings, all read). It is left here, unchanged, so the file stays byte for byte the source; the cut importer reports the old template's Weight, Dues paid on and Reason headings as unknown columns |
 | importer.ts | **cut**: Reason, Weight and Dues paid on columns, `reasons.ts` import, weight inheritance | Attendance uses only unit, name, mobile and e-mail; the rest is Voter List's. Read by `uploadRoster` (A8) |
 | model.ts | **slice**: only `ListRow` and `NewRow`, without weight, dues, reason fields | the importer's row type; the rules, settings and snapshot types stay in Voter List |
 | zip.ts | no | stored-zip writer for the sheet template. It still carries the `ROLL_HEADERS` constants of the voter-list roll template, unused here; left so the file stays byte for byte the source |

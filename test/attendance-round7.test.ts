@@ -6,6 +6,7 @@
 // stands in for the Voter List), the column names, and the cases that A6 or the schema made impossible (said where they are).
 import { describe, expect, test } from "bun:test";
 import * as EM from "../src/error-messages";
+import { zipStored } from "../src/vendor/zip";
 import { enrolVoter, keyOf, makeHarness, newList, SEED, waiting } from "./harness";
 import { callLiterals, possessivesIn, read, sentences } from "./scan";
 
@@ -214,4 +215,22 @@ describe("3. the co-organizer's view: CSV, find box and the page", () => {
     expect((await detail(s, id, s.jar, "A-1")).json.people).toHaveLength(1);
   });
   // (the five tests that run the pages on a fake page are A9: public/assets/attendance.js is not in this repo yet)
+});
+
+// ------------------------------------------------------------------------------------------------------------------ 4 (the one test of block 4 that needs the roster upload)
+// The Hindi half of this test (hasHindi, hi.js) is A10: public/assets/lang/hi.js is not in this repo yet. What is kept here is every English assertion.
+describe("4. Hindi for the texts the server builds (the part that reads a sheet)", () => {
+  test("a fault inside the sheet reader or the decoder shows That file could not be read, never its own words; the reader's own messages still show", async () => {
+    const h = await makeHarness(); const jar = await h.staff("solo@sample.example");
+    const post = (b: object) => h.call("POST", "/api/attendance/rosters", { title: "List", format: "xlsx", dryRun: true, ...b }, jar);
+    const te = new TextEncoder();
+    const crafted = zipStored([ // a workbook whose sheet id is not a valid pattern: the reader used to answer with the engine's own English words
+      { name: "xl/workbook.xml", data: te.encode('<workbook><sheets><sheet name="S" r:id="(("/></sheets></workbook>') },
+      { name: "xl/_rels/workbook.xml.rels", data: te.encode('<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>') },
+    ]);
+    for (const base64 of ["@@@@", Buffer.from(crafted).toString("base64")]) { const r = await post({ base64 }); expect(r.status, base64.slice(0, 8)).toBe(400); expect(r.json.code).toBe("bad_file"); expect(r.json.error).toBe(EM.ERR.badFile); }
+    const own = await post({ base64: "AAAA" }); expect(own.json.error).toBe("This does not look like an Excel (.xlsx) file."); expect(EM.UPLOAD_ERRORS).toContain(own.json.error);
+    // the two size messages A8 adds in front of the reader are in the same list, so they are shown as they are written (and have a Hindi line to write in A10)
+    expect(EM.UPLOAD_ERRORS).toContain("This Excel file is larger than 8 MB. Please split the list."); expect(EM.UPLOAD_ERRORS).toContain("This file is larger than 3 MB. Please split the list.");
+  });
 });

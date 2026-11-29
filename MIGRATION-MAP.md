@@ -80,4 +80,4 @@ From an **uploaded sheet** (`src/vendor/importer.ts`, as `uploadRoster` reads it
 
 ## 5. Not done in this slice
 
-Snapshot intake is A5 and sign-in with the routes of this slice is A6 (see CHANGELOG); no session or mark routes, no upload (A7, A8), no `error-messages.ts` (A7). `HttpError` is the existing `src/errors.ts`. Nothing is applied to any remote database; `bun:sqlite` stands in for D1 in the tests.
+Snapshot intake is A5 and sign-in with the routes of this slice is A6 (see CHANGELOG); the session and mark routes and `error-messages.ts` came in A7, and the upload list (a list with `source = 'upload'`, one `att_snapshots` row of `seq` 1 and no fingerprint) in A8 (src/roster.ts). `HttpError` is the existing `src/errors.ts`. Nothing is applied to any remote database; `bun:sqlite` stands in for D1 in the tests.

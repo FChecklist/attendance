@@ -1,5 +1,5 @@
 // Copied from voter-list src/error-messages.ts (A7), not vendored. Changes: `SHARED` lists only what THIS service can say (checked against src/*.ts), the Voter List texts are gone,
-// and ERR.noFrozenList is new (a session needs a snapshot). The roster entries (notOrganizer, badFormat, ... UPLOAD_ERRORS, ROSTER_WHY, COUNTRY_TZ) are kept for A8, which reads them.
+// and ERR.noFrozenList is new (a session needs a snapshot). The roster entries (notOrganizer, badFormat, ... UPLOAD_ERRORS, ROSTER_WHY, COUNTRY_TZ) are read by src/roster.ts (A8). Both size messages the upload checks before it reads a file ("larger than 8 MB", "larger than 3 MB") are in UPLOAD_ERRORS.
 // Every error or status message the attendance pages can show, and every other text the server builds for them (the session modes, the reasons a
 // sheet row is left out, the country names). One list, used by the server (src/attendance.ts) and by the Hindi and wording tests.
 // A text built here is shown on pages that have a language button, so each one has a Hindi line in public/assets/lang/hi.js (a test checks it).
