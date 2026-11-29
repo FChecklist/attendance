@@ -7,7 +7,7 @@ PRAGMA foreign_keys = ON;
 
 CREATE TABLE memberships (
   list_id    TEXT NOT NULL REFERENCES att_lists(id),
-  email      TEXT NOT NULL COLLATE NOCASE,
+  email      TEXT NOT NULL COLLATE NOCASE CHECK (email NOT GLOB '*[A-Z]*' AND email COLLATE BINARY = trim(email, ' ' || char(9, 10, 11, 12, 13))),   -- one normal form: see the note on addresses in 0001_core.sql
   role       TEXT NOT NULL CHECK (role IN ('organizer','co-organizer')),
   status     TEXT NOT NULL CHECK (status IN ('active','removed')),
   invited_by TEXT NOT NULL,

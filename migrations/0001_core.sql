@@ -9,9 +9,20 @@
 --     Organizer erase (decision D6) works despite the append-only triggers; see src/erase.ts. An erased list accepts no new rows.
 --   * the audit trail and the rate-limit keys hold no e-mail address (triggers below); names are kept out by what the code writes
 --   * INSERT OR REPLACE and UPDATE OR REPLACE cannot get round any of this. SQLite runs the DELETE triggers of a row removed by REPLACE
---     only when PRAGMA recursive_triggers is ON, and it is OFF in bun:sqlite and in D1. So every guarded table has a BEFORE INSERT trigger
---     (trg_*_no_replace) that refuses a row that would conflict on ANY of its unique constraints, and UPDATEs are refused or limited by
---     BEFORE UPDATE triggers, which do fire. A plain duplicate INSERT gets the same refusal, worded like SQLite's own UNIQUE error.
+--     only when PRAGMA recursive_triggers is ON, and it is OFF in bun:sqlite and in D1. Two layers close that:
+--       1. the six guarded tables (att_lists, att_snapshots, att_people, att_sessions, att_marks, audit_entries) are WITHOUT ROWID, so there is
+--          no rowid / _rowid_ / oid to conflict on or to move: a statement that names one fails with "no such column", and every unique
+--          constraint left is declared. (A rowid check in a trigger was rejected: NEW.rowid is -1 in a BEFORE INSERT trigger when no rowid is
+--          given, so it cannot tell a normal insert from an explicit rowid of -1.)
+--       2. each of them has a BEFORE INSERT trigger (trg_*_no_replace) that refuses a row that would conflict on ANY declared unique
+--          constraint (primary key, UNIQUE, partial unique index), and UPDATEs are refused or limited by BEFORE UPDATE triggers, which do fire.
+--     A plain duplicate INSERT gets the same refusal, worded like SQLite's own UNIQUE error. Because the trigger raises ABORT, INSERT OR IGNORE and
+--     ON CONFLICT DO NOTHING / DO UPDATE on these tables also END IN AN ERROR instead of doing nothing (A5: check first, or catch "UNIQUE").
+--     Not guarded (no append-only rule): users, sessions, otp_codes, rate_hits, mail_outbox, memberships.
+--   * every address column (users.email, sessions.email, otp_codes.email, mail_outbox.to_addr, memberships.email, att_people.email_id) must have no
+--     upper-case ASCII letter and no space, tab or line break at either end (CHECK), so the erase, which compares addresses for equality, cannot miss a row on
+--     case or padding. LIMIT: SQLite lower-cases and compares ASCII only. A non-ASCII address ("ÉLISE@...") in a different case from another row's
+--     ("élise@...") is NOT detected by the database. The writer (A6) must lower-case with full Unicode rules (and normalise to NFC) before writing.
 --   * timestamps are integer milliseconds since the epoch (UTC); 'as_of' is 'YYYY-MM-DD' text
 --   * no payment table: Attendance takes no payment
 -- Foreign keys must be ON for the connection (src/db-sqlite.ts sets it; D1 always enforces them). A PRAGMA inside a migration transaction is a no-op in plain SQLite, so this line is a reminder, not the switch.
@@ -21,7 +32,7 @@ PRAGMA foreign_keys = ON;
 -- (from voter-list 0001; display_name dropped: Attendance does not use it, and less personal data is better)
 CREATE TABLE users (
   id         TEXT PRIMARY KEY,
-  email      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  email      TEXT NOT NULL UNIQUE COLLATE NOCASE CHECK (email NOT GLOB '*[A-Z]*' AND email COLLATE BINARY = trim(email, ' ' || char(9, 10, 11, 12, 13))),
   created_at INTEGER NOT NULL
 );
 
@@ -45,7 +56,7 @@ CREATE TABLE att_lists (
   erased_at      INTEGER,
   UNIQUE (id, source),
   CHECK ((source = 'snapshot') = (source_list_id IS NOT NULL))
-);
+) WITHOUT ROWID;
 CREATE UNIQUE INDEX ux_att_lists_source_list ON att_lists(source_list_id) WHERE source_list_id IS NOT NULL;
 
 -- A list is never deleted, an erase is final, and what names the list does not change.
@@ -68,7 +79,7 @@ BEGIN SELECT RAISE(ABORT, 'a list keeps its identity, and an erased list stays e
 CREATE TABLE sessions (
   id         TEXT PRIMARY KEY,                        -- sha256 of the token, never the token
   kind       TEXT NOT NULL CHECK (kind IN ('staff','member')),
-  email      TEXT NOT NULL COLLATE NOCASE,
+  email      TEXT NOT NULL COLLATE NOCASE CHECK (email NOT GLOB '*[A-Z]*' AND email COLLATE BINARY = trim(email, ' ' || char(9, 10, 11, 12, 13))),
   list_id    TEXT REFERENCES att_lists(id),
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
@@ -78,7 +89,7 @@ CREATE INDEX idx_sessions_list ON sessions(list_id);
 
 CREATE TABLE otp_codes (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  email      TEXT NOT NULL COLLATE NOCASE,
+  email      TEXT NOT NULL COLLATE NOCASE CHECK (email NOT GLOB '*[A-Z]*' AND email COLLATE BINARY = trim(email, ' ' || char(9, 10, 11, 12, 13))),
   purpose    TEXT NOT NULL CHECK (purpose IN ('staff','member')),
   list_id    TEXT,
   code_hash  TEXT NOT NULL,
@@ -106,10 +117,10 @@ BEGIN SELECT RAISE(ABORT, 'a rate-limit key must not hold an e-mail address'); E
 
 -- list_id is new (voter-list had none): a mail about one list is tied to it, so the erase can remove it. NULL = staff sign-in mail.
 -- The schema cannot force list_id on a member sign-in code mail (kind is free text and the kinds belong to A6). So the erase also removes a
--- mail with list_id NULL that is addressed to a person of the erased list (src/erase.ts), and A6 must still set list_id.
+-- mail with list_id NULL that is addressed to a person of the erased list and is not active staff of another list (src/erase.ts), and A6 must still set list_id.
 CREATE TABLE mail_outbox (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  to_addr    TEXT NOT NULL COLLATE NOCASE,
+  to_addr    TEXT NOT NULL COLLATE NOCASE CHECK (to_addr NOT GLOB '*[A-Z]*' AND to_addr COLLATE BINARY = trim(to_addr, ' ' || char(9, 10, 11, 12, 13))),
   subject    TEXT NOT NULL,
   body       TEXT NOT NULL,
   kind       TEXT NOT NULL,
@@ -133,7 +144,7 @@ CREATE TABLE audit_entries (
   sig        TEXT NOT NULL,
   entry_json TEXT NOT NULL,
   PRIMARY KEY (list_id, seq)
-);
+) WITHOUT ROWID;
 CREATE TRIGGER trg_audit_no_update BEFORE UPDATE ON audit_entries BEGIN SELECT RAISE(ABORT, 'audit trail is append-only'); END;
 CREATE TRIGGER trg_audit_no_delete BEFORE DELETE ON audit_entries BEGIN SELECT RAISE(ABORT, 'audit trail is append-only'); END;
 CREATE TRIGGER trg_audit_no_email BEFORE INSERT ON audit_entries
@@ -174,7 +185,7 @@ CREATE TABLE att_snapshots (
   UNIQUE (list_id, id, source),
   UNIQUE (list_id, snapshot_fingerprint),                                    -- a second import of the same file is the same row
   CHECK ((source = 'snapshot') = (snapshot_fingerprint IS NOT NULL AND snapshot_version IS NOT NULL AND as_of IS NOT NULL AND frozen_fingerprint IS NOT NULL))
-);
+) WITHOUT ROWID;
 
 -- A snapshot row is never changed (fingerprints, as_of, people_count, seq ...): a session ran on it as it was.
 -- REPLACE guard: id, (list_id, seq) and (list_id, snapshot_fingerprint) are the unique constraints; the other UNIQUEs are covered by id.
@@ -200,7 +211,7 @@ CREATE TABLE att_people (
   source       TEXT NOT NULL CHECK (source IN ('snapshot','upload')),
   unit         TEXT NOT NULL CHECK (length(unit) > 0),
   unit_key     TEXT NOT NULL CHECK (length(unit_key) > 0),
-  email_id     TEXT NOT NULL CHECK (instr(email_id, '@') > 1 AND email_id = lower(email_id)),
+  email_id     TEXT NOT NULL CHECK (instr(email_id, '@') > 1 AND email_id = lower(email_id) AND email_id COLLATE BINARY = trim(email_id, ' ' || char(9, 10, 11, 12, 13))),
   name         TEXT NOT NULL DEFAULT '',
   capacity     TEXT CHECK (capacity IN ('Owner','Co-owner','Tenant','Member')),
   mobile       TEXT NOT NULL DEFAULT '',
@@ -210,7 +221,7 @@ CREATE TABLE att_people (
   UNIQUE (list_id, snapshot_id, person_key),
   UNIQUE (snapshot_id, unit_key, email_id),
   CHECK (source = 'upload' OR mobile = '')
-);
+) WITHOUT ROWID;
 CREATE INDEX idx_att_people_email ON att_people(list_id, email_id);
 -- REPLACE guard: (snapshot_id, person_key) and (snapshot_id, unit_key, email_id) are the unique constraints (the third UNIQUE is covered by the first).
 CREATE TRIGGER trg_att_people_no_replace BEFORE INSERT ON att_people
@@ -234,7 +245,7 @@ CREATE TABLE att_sessions (
   closed_at    INTEGER,
   FOREIGN KEY (list_id, snapshot_id) REFERENCES att_snapshots(list_id, id),
   UNIQUE (id, list_id, snapshot_id)
-);
+) WITHOUT ROWID;
 CREATE INDEX idx_att_sessions_list ON att_sessions(list_id, starts_at);
 
 -- Session titles are at most 80 letters (voter-list 0011).
@@ -272,7 +283,7 @@ CREATE TABLE att_marks (
   PRIMARY KEY (session_id, person_key),
   FOREIGN KEY (session_id, list_id, snapshot_id) REFERENCES att_sessions(id, list_id, snapshot_id),
   FOREIGN KEY (list_id, snapshot_id, person_key) REFERENCES att_people(list_id, snapshot_id, person_key)
-);
+) WITHOUT ROWID;
 -- One person marks themselves once per session (voter-list 0012). A mark made by e-mail code keeps the private code of the e-mail ID in
 -- `marked_by`, so one code appears once per session among those marks. Marks by the Organizer or a co-organizer are not held to this.
 CREATE UNIQUE INDEX ux_att_marks_one_self_mark ON att_marks(session_id, marked_by) WHERE method = 'email';

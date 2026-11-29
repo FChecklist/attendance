@@ -9,7 +9,8 @@ import { commit, staffActor, verifyAudit } from "../src/audit";
 import { eraseListStatements } from "../src/erase";
 import { addList, addMark, addPerson, addSession, addSnapshot, HEX, makeEnv, one, rows, run, T0, twoLists } from "./db-helpers";
 
-const table = (raw: Database, t: string) => JSON.stringify(rows(raw, `SELECT * FROM ${t} ORDER BY rowid`));
+// (no ORDER BY rowid: the guarded tables are WITHOUT ROWID; rows are sorted as text so the comparison does not depend on storage order)
+const table = (raw: Database, t: string) => JSON.stringify(rows(raw, `SELECT * FROM ${t}`).map((r) => JSON.stringify(r)).sort());
 /** The statement is refused AND the table is exactly as before. */
 function refused(raw: Database, t: string, sql: string, ...v: unknown[]) {
   const before = table(raw, t);
@@ -108,48 +109,134 @@ describe("B1: recursive_triggers is OFF, and the guards still hold against REPLA
   });
 });
 
-describe("B2: the erase removes every address row whatever the letter case", () => {
-  async function mixed() {
-    const { env, raw } = await makeEnv();
-    const k = await twoLists(raw);
-    void k;
-    const m = (email: string, role: string) => run(raw, "INSERT INTO memberships (list_id, email, role, status, invited_by, created_at) VALUES ('lista', ?, ?, 'active', 'p_org000000001', ?)", email, role, T0);
-    m("Org.Mixed@Example.com", "organizer"); m("CO.UPPER@EXAMPLE.COM", "co-organizer"); m("lower.keeps@example.com", "co-organizer");
-    run(raw, "INSERT INTO memberships (list_id, email, role, status, invited_by, created_at) VALUES ('listb', 'Lower.Keeps@Example.com', 'co-organizer', 'active', 'p_org000000001', ?)", T0);
-    let id = 0;
-    const mail = (to: string, list: string | null) => run(raw, "INSERT INTO mail_outbox (to_addr, subject, body, kind, status, created_at, list_id) VALUES (?, 's', 'b', 'otp', 'sent', ?, ?)", to, T0, list ?? null) || id++;
-    for (const to of ["org.mixed@example.com", "ORG.MIXED@EXAMPLE.COM", "Org.Mixed@Example.com", "co.upper@example.com", "Co.Upper@Example.Com", "lower.keeps@example.com"]) mail(to, null);
-    mail("Asha.A@Example.com", null);       // a voter of list A, mail written without list_id
-    mail("ASHA.A@EXAMPLE.COM", "lista");
-    for (const e of ["org.mixed@example.com", "CO.UPPER@example.com", "lower.keeps@example.com"]) {
+describe("B2: addresses are stored in one normal form (the database refuses the others), and the erase finds every address row", () => {
+  const ins: Record<string, (addr: string) => void> = {};
+  const seedFor = async () => {
+    const { env, raw } = await makeEnv(); await twoLists(raw);
+    ins.users = (a) => run(raw, "INSERT INTO users (id, email, created_at) VALUES (?, ?, ?)", "u" + Math.random(), a, T0);
+    ins.sessions = (a) => run(raw, "INSERT INTO sessions (id, kind, email, list_id, created_at, expires_at) VALUES (?, 'staff', ?, NULL, ?, ?)", "s" + Math.random(), a, T0, T0 + 9);
+    ins.otp_codes = (a) => run(raw, "INSERT INTO otp_codes (email, purpose, list_id, code_hash, created_at, expires_at) VALUES (?, 'staff', NULL, 'h', ?, ?)", a, T0, T0 + 9);
+    ins.memberships = (a) => run(raw, "INSERT INTO memberships (list_id, email, role, status, invited_by, created_at) VALUES ('lista', ?, 'co-organizer', 'active', 'p_org000000001', ?)", a, T0);
+    ins.mail_outbox = (a) => run(raw, "INSERT INTO mail_outbox (to_addr, subject, body, kind, status, created_at) VALUES (?, 's', 'b', 'otp', 'queued', ?)", a, T0);
+    ins.att_people = (a) => run(raw, "INSERT INTO att_people (list_id, snapshot_id, person_key, source, unit, unit_key, email_id, capacity) VALUES ('lista', 'sa1', ?, 'snapshot', 'Z-1', 'Z1', ?, 'Owner')", HEX("5").slice(0, 50) + String(Math.random()).slice(2, 16), a);
+    return { env, raw };
+  };
+  const outcome = (f: () => void) => { try { f(); return "accepted"; } catch { return "refused"; } };
+  for (const t of ["users", "sessions", "otp_codes", "memberships", "mail_outbox", "att_people"]) {
+    test(`${t}: upper case, surrounding spaces, tab and newline are refused; a normal address is accepted`, async () => {
+      await seedFor();
+      for (const bad of ["Upper.Case@example.com", "UPPER@EXAMPLE.COM", " lead@example.com", "trail@example.com ", "\ttab@example.com", "nl@example.com\n"])
+        expect([t, JSON.stringify(bad), outcome(() => ins[t]!(bad))]).toEqual([t, JSON.stringify(bad), "refused"]);
+      ins[t]!("fine.address@example.com");
+    });
+  }
+  test("known limit: SQLite folds ASCII only, so a non-ASCII address in any case is NOT checked by the database (A6 must lower-case with Unicode rules)", async () => {
+    await seedFor();
+    ins.users!("élise@example.com"); ins.users!("Élise@example.com");   // both accepted: this is the documented gap, not a feature
+  });
+
+  async function scene() {
+    const { env, raw } = await makeEnv(); await twoLists(raw);
+    const m = (list: string, email: string, role: string) => run(raw, "INSERT INTO memberships (list_id, email, role, status, invited_by, created_at) VALUES (?, ?, ?, 'active', 'p_org000000001', ?)", list, email, role, T0);
+    m("lista", "org.mixed@example.com", "organizer"); m("lista", "co.upper@example.com", "co-organizer"); m("lista", "lower.keeps@example.com", "co-organizer");
+    m("listb", "lower.keeps@example.com", "co-organizer"); m("listb", "asha.a@example.com", "co-organizer");   // asha.a is a voter of A and staff of B
+    const mail = (to: string, list: string | null) => run(raw, "INSERT INTO mail_outbox (to_addr, subject, body, kind, status, created_at, list_id) VALUES (?, 's', 'b', 'otp', 'sent', ?, ?)", to, T0, list);
+    for (const to of ["org.mixed@example.com", "co.upper@example.com", "lower.keeps@example.com"]) mail(to, null);
+    mail("asha.a@example.com", null);       // asha.a: voter of A, staff of B: this one is B's sign-in mail and must stay
+    mail("bela.a@example.com", null);       // bela.a: voter of A only, mail without list_id: goes
+    mail("asha.a@example.com", "lista");    // tied to A: goes
+    mail("asha.a@example.com", "listb");    // tied to B: stays
+    for (const e of ["org.mixed@example.com", "co.upper@example.com", "lower.keeps@example.com"]) {
       run(raw, "INSERT INTO users (id, email, created_at) VALUES (?, ?, ?)", "u" + e, e, T0);
-      run(raw, "INSERT INTO sessions (id, kind, email, list_id, created_at, expires_at) VALUES (?, 'staff', ?, NULL, ?, ?)", "s" + e, e.toUpperCase(), T0, T0 + 9);
-      run(raw, "INSERT INTO otp_codes (email, purpose, list_id, code_hash, created_at, expires_at) VALUES (?, 'staff', NULL, 'h', ?, ?)", e.toUpperCase(), T0, T0 + 9);
+      run(raw, "INSERT INTO sessions (id, kind, email, list_id, created_at, expires_at) VALUES (?, 'staff', ?, NULL, ?, ?)", "s" + e, e, T0, T0 + 9);
+      run(raw, "INSERT INTO otp_codes (email, purpose, list_id, code_hash, created_at, expires_at) VALUES (?, 'staff', NULL, 'h', ?, ?)", e, T0, T0 + 9);
     }
     const actor = await staffActor(env, "org.a@example.com", "organizer");
     await commit(env, "lista", eraseListStatements(env, "lista", T0 + 100), "attendance.list_erased", actor, {}, T0 + 100);
     return { env, raw };
   }
   const all = (raw: Database) => rows<{ name: string }>(raw, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'audit_entries'")
-    .map((t) => `${t.name}: ${JSON.stringify(rows(raw, `SELECT * FROM "${t.name}"`))}`).join("\n").toLowerCase();
+    .map((t) => `${t.name}: ${JSON.stringify(rows(raw, `SELECT * FROM "${t.name}"`))}`).join("\n");
 
-  test("mail_outbox, users, sessions, otp_codes and memberships hold no address of the erased staff, in any case", async () => {
-    const { raw } = await mixed();
+  test("no address of the erased staff or of a voter of A remains, except those that still work on B", async () => {
+    const { raw } = await scene();
     const text = all(raw);
     expect(text).not.toContain("org.mixed@example.com");
     expect(text).not.toContain("co.upper@example.com");
-    expect(rows(raw, "SELECT to_addr FROM mail_outbox WHERE lower(to_addr) LIKE '%mixed%' OR lower(to_addr) LIKE '%upper%'")).toEqual([]);
+    expect(text).not.toContain("bela.a@example.com");
   });
-  test("a person who still works on another list keeps their account and mail, found in any case", async () => {
-    const { raw } = await mixed();
-    expect(rows(raw, "SELECT to_addr FROM mail_outbox WHERE lower(to_addr) = 'lower.keeps@example.com'").length).toBe(1);
-    expect(rows(raw, "SELECT id FROM users WHERE email = 'lower.keeps@example.com'").length).toBe(1);
-    expect(rows(raw, "SELECT id FROM sessions WHERE email = 'lower.keeps@example.com'").length).toBe(1);
-    expect(rows(raw, "SELECT id FROM otp_codes WHERE email = 'lower.keeps@example.com'").length).toBe(1);
+  test("a person who still works on another list keeps their account and mail", async () => {
+    const { raw } = await scene();
+    for (const t of [["mail_outbox", "to_addr"], ["users", "email"], ["sessions", "email"], ["otp_codes", "email"]] as const)
+      expect([t[0], rows(raw, `SELECT 1 FROM ${t[0]} WHERE ${t[1]} = 'lower.keeps@example.com'`).length]).toEqual([t[0], 1]);
   });
-  test("a mail to a person of the erased list goes even when it carries no list_id (the schema cannot force one) and the case differs", async () => {
-    const { raw } = await mixed();
-    expect(all(raw)).not.toContain("asha.a@example.com");
+  test("a voter of A who is also active staff of B keeps B's mail (list_id NULL and list_id B); only A's mail to them goes", async () => {
+    const { raw } = await scene();
+    expect(rows<{ list_id: string | null }>(raw, "SELECT list_id FROM mail_outbox WHERE to_addr = 'asha.a@example.com' ORDER BY list_id").map((r) => r.list_id)).toEqual([null, "listb"]);
+  });
+});
+
+describe("B1 (round 2): an explicit rowid cannot get round the guards; the guarded tables are WITHOUT ROWID", () => {
+  const guarded = ["att_lists", "att_snapshots", "att_people", "att_sessions", "att_marks", "audit_entries"];
+  test("PRAGMA table_list says WITHOUT ROWID for every guarded table", async () => {
+    const { raw } = await makeEnv();
+    for (const t of guarded) expect([t, one<{ wr: number }>(raw, "SELECT wr FROM pragma_table_list WHERE name = ?", t)?.wr]).toEqual([t, 1]);
+  });
+  // Before the change rowid 1 / 2 are the first rows of each table (att_people: row 2 has no mark, so no foreign key hides the result); after it these statements fail because the column does not exist.
+  // Either way the statement must be refused and the table must stay as it was.
+  test("att_marks: INSERT OR REPLACE with rowid / _rowid_, UPDATE SET rowid / oid", async () => {
+    const { raw, k } = await marked();
+    refused(raw, "att_marks", `INSERT OR REPLACE INTO att_marks (rowid, session_id, list_id, snapshot_id, person_key, method, marked_by, marked_at, unit_at_mark) VALUES (1, 'sesa', 'lista', 'sa1', '${k.a2}', 'organizer', 'FORGED', 1, 'A-102')`);
+    refused(raw, "att_marks", `INSERT OR REPLACE INTO att_marks (_rowid_, session_id, list_id, snapshot_id, person_key, method, marked_by, marked_at, unit_at_mark) VALUES (1, 'sesa', 'lista', 'sa1', '${k.a2}', 'organizer', 'FORGED', 1, 'A-102')`);
+    addMark(raw, { session: "sesa", list: "lista", snap: "sa1", person: k.a2, unit: "A-102" });
+    refused(raw, "att_marks", "UPDATE OR REPLACE att_marks SET rowid = 1 WHERE rowid = 2");
+    refused(raw, "att_marks", "UPDATE OR REPLACE att_marks SET oid = 1 WHERE oid = 2");
+  });
+  test("att_people: INSERT OR REPLACE with rowid, UPDATE SET rowid", async () => {
+    const { raw } = await marked();
+    refused(raw, "att_people", `INSERT OR REPLACE INTO att_people (rowid, list_id, snapshot_id, person_key, source, unit, unit_key, email_id, capacity) VALUES (2, 'lista', 'sa1', '${HEX("e")}', 'snapshot', 'A-9', 'A9', 'evil@example.com', 'Owner')`);
+    refused(raw, "att_people", "UPDATE OR REPLACE att_people SET rowid = 1 WHERE rowid = 2");
+    refused(raw, "att_people", "UPDATE OR REPLACE att_people SET _rowid_ = 100 WHERE rowid = 2");
+  });
+  test("att_sessions: INSERT OR REPLACE with rowid, UPDATE SET rowid", async () => {
+    const { raw } = await marked();
+    addSession(raw, "lista", "sa1", "sesa2");
+    refused(raw, "att_sessions", "INSERT OR REPLACE INTO att_sessions (rowid, id, list_id, snapshot_id, title, starts_at, mode, created_by, created_at) VALUES (2, 'sesnew', 'lista', 'sa1', 'Replaced', 1, 'online', 'x', 1)");
+    refused(raw, "att_sessions", "UPDATE OR REPLACE att_sessions SET rowid = 1 WHERE id = 'sesa2'");
+  });
+  test("att_snapshots: INSERT OR REPLACE with rowid, UPDATE SET rowid", async () => {
+    const { raw } = await makeEnv(); addList(raw, "lista"); addSnapshot(raw, "lista", "sa1"); addSnapshot(raw, "lista", "sa2", "snapshot", 2, HEX("c"));
+    refused(raw, "att_snapshots", `INSERT OR REPLACE INTO att_snapshots (rowid, id, list_id, seq, source, snapshot_version, as_of, snapshot_fingerprint, frozen_fingerprint, people_count, imported_by, imported_at) VALUES (1, 'sa7', 'lista', 7, 'snapshot', 3, '2026-12-02', '${HEX("7")}', '${HEX("b")}', 0, 'x', 1)`);
+    refused(raw, "att_snapshots", "UPDATE OR REPLACE att_snapshots SET rowid = 1 WHERE rowid = 2");
+  });
+  test("att_lists: INSERT OR REPLACE with rowid (also an erased list), UPDATE SET rowid", async () => {
+    const { raw } = await makeEnv(); addList(raw, "lista", "snapshot"); addList(raw, "listb", "upload");
+    run(raw, "UPDATE att_lists SET erased_at = 5 WHERE id = 'lista'");
+    refused(raw, "att_lists", "INSERT OR REPLACE INTO att_lists (rowid, id, name, source, source_list_id, verify_slug, created_by, created_at) VALUES (1, 'lnew', 'Replaced', 'upload', NULL, 'cccccccccccccccc', 'x', 1)");
+    refused(raw, "att_lists", "UPDATE OR REPLACE att_lists SET rowid = 1 WHERE rowid = 2");
+    expect(one<{ erased_at: number }>(raw, "SELECT erased_at FROM att_lists WHERE id = 'lista'")!.erased_at).toBe(5);
+  });
+  test("audit_entries: INSERT OR REPLACE with rowid, UPDATE SET rowid", async () => {
+    const { env, raw } = await makeEnv(); await twoLists(raw);
+    const actor = await staffActor(env, "org.a@example.com", "organizer");
+    for (let i = 1; i <= 3; i++) await commit(env, "lista", [], "attendance.session_created", actor, { n: i }, T0 + i);
+    refused(raw, "audit_entries", "INSERT OR REPLACE INTO audit_entries (rowid, list_id, seq, ts, type, hash, sig, entry_json) VALUES (2, 'lista', 7, 1, 'forged.type', 'h', 's', '{}')");
+    refused(raw, "audit_entries", "UPDATE OR REPLACE audit_entries SET rowid = 1 WHERE rowid = 2");
+    expect((await verifyAudit(env, "lista")).ok).toBe(true);
+  });
+  test("a normal insert is never refused: many rows, after the deletes of an erased list, in any key order", async () => {
+    const { env, raw } = await makeEnv();
+    addList(raw, "lc", "snapshot"); addSnapshot(raw, "lc", "sc1", "snapshot", 1, HEX("1"));
+    for (let i = 0; i < 120; i++) await addPerson(raw, "lc", "sc1", { unit: "C-" + i, email: `c${i}@example.com` });
+    const actor = await staffActor(env, "org.c@example.com", "organizer");
+    await commit(env, "lc", eraseListStatements(env, "lc", T0 + 100), "attendance.list_erased", actor, {}, T0 + 100);
+    expect(rows(raw, "SELECT 1 FROM att_people").length).toBe(0);
+    addList(raw, "ld", "snapshot"); addSnapshot(raw, "ld", "sd2", "snapshot", 1, HEX("2"));
+    for (let i = 300; i > 0; i--) await addPerson(raw, "ld", "sd2", { unit: "D-" + i, email: `d${i}@example.com` });
+    addSession(raw, "ld", "sd2", "sesd");
+    expect(rows(raw, "SELECT 1 FROM att_people").length).toBe(300);
+    for (let i = 1; i <= 5; i++) await commit(env, "ld", [], "attendance.session_created", actor, { n: i }, T0 + i);
+    expect((await verifyAudit(env, "ld")).ok).toBe(true);
   });
 });
 
