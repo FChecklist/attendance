@@ -111,14 +111,15 @@ describe("B1: recursive_triggers is OFF, and the guards still hold against REPLA
 
 describe("B2: addresses are stored in one normal form (the database refuses the others), and the erase finds every address row", () => {
   const ins: Record<string, (addr: string) => void> = {};
+  let n = 0;   // A11: a counter, not Math.random(): a random id could in theory collide and fail a test by chance
   const seedFor = async () => {
     const { env, raw } = await makeEnv(); await twoLists(raw);
-    ins.users = (a) => run(raw, "INSERT INTO users (id, email, created_at) VALUES (?, ?, ?)", "u" + Math.random(), a, T0);
-    ins.sessions = (a) => run(raw, "INSERT INTO sessions (id, kind, email, list_id, created_at, expires_at) VALUES (?, 'staff', ?, NULL, ?, ?)", "s" + Math.random(), a, T0, T0 + 9);
+    ins.users = (a) => run(raw, "INSERT INTO users (id, email, created_at) VALUES (?, ?, ?)", "u" + (++n), a, T0);
+    ins.sessions = (a) => run(raw, "INSERT INTO sessions (id, kind, email, list_id, created_at, expires_at) VALUES (?, 'staff', ?, NULL, ?, ?)", "s" + (++n), a, T0, T0 + 9);
     ins.otp_codes = (a) => run(raw, "INSERT INTO otp_codes (email, purpose, list_id, code_hash, created_at, expires_at) VALUES (?, 'staff', NULL, 'h', ?, ?)", a, T0, T0 + 9);
     ins.memberships = (a) => run(raw, "INSERT INTO memberships (list_id, email, role, status, invited_by, created_at) VALUES ('lista', ?, 'co-organizer', 'active', 'p_org000000001', ?)", a, T0);
     ins.mail_outbox = (a) => run(raw, "INSERT INTO mail_outbox (to_addr, subject, body, kind, status, created_at) VALUES (?, 's', 'b', 'otp', 'queued', ?)", a, T0);
-    ins.att_people = (a) => run(raw, "INSERT INTO att_people (list_id, snapshot_id, person_key, source, unit, unit_key, email_id, capacity) VALUES ('lista', 'sa1', ?, 'snapshot', 'Z-1', 'Z1', ?, 'Owner')", HEX("5").slice(0, 50) + String(Math.random()).slice(2, 16), a);
+    ins.att_people = (a) => run(raw, "INSERT INTO att_people (list_id, snapshot_id, person_key, source, unit, unit_key, email_id, capacity) VALUES ('lista', 'sa1', ?, 'snapshot', 'Z-1', 'Z1', ?, 'Owner')", HEX("5").slice(0, 50) + String(++n).padStart(14, "0"), a);
     return { env, raw };
   };
   const outcome = (f: () => void) => { try { f(); return "accepted"; } catch { return "refused"; } };

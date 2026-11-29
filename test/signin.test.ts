@@ -113,7 +113,7 @@ describe("no user enumeration", () => {
     expect(sent.map((m) => m.to)).toEqual([ORG]);
     expect(count(w, "SELECT count(*) n FROM otp_codes WHERE email = 'stranger@sample.example'")).toBe(0);
     // a wrong code for the unknown and for the known address: the same refusal
-    const wa = await w.call("POST", "/api/auth/verify", { email: ORG, code: "123456" });
+    const wa = await w.call("POST", "/api/auth/verify", { email: ORG, code: w.wrong(ORG) });
     const wb = await w.call("POST", "/api/auth/verify", { email: "stranger@sample.example", code: "123456" });
     SAME(wa, wb);
   });
@@ -582,5 +582,22 @@ describe("the snapshot import through the router (A5 route, mounted)", () => {
     const jar = await w.staff(ORG);
     const r = await w.call("POST", "/api/attendance/lists/from-snapshot", await signDoc(bodyV3({ issuedAt: START - 8 * 86_400_000 }), w.k), jar);
     expect(r.status).toBe(422); expect(r.json.error.code).toBe("too_old"); expect(count(w, "SELECT count(*) n FROM att_lists")).toBe(0);
+  });
+});
+
+describe("A11: a wrong code in a test is never a real one", () => {
+  test("World.wrong skips every code mailed to the address, in a live world (mail provider) and in a test-mode world (outbox)", async () => {
+    const live = await makeWorld("live");
+    sent.length = 0;
+    expect(live.wrong(ORG)).toBe("123456");                                            // nothing mailed: the first candidate
+    sent.push({ url: "u", to: ORG, subject: "s", text: "Your code is 123456" });          // a planted mail: the real code happens to be 123456
+    expect(live.wrong(ORG)).toBe("000000");
+    sent.push({ url: "u", to: ORG, subject: "s", text: "Your code is 000000" });
+    expect(live.wrong(ORG)).toBe("111111");
+    expect(live.wrong("stranger@sample.example")).toBe("123456");                      // only mails to that address count
+    sent.length = 0;
+    const test = await makeWorld("test");
+    test.raw.query("INSERT INTO mail_outbox (to_addr, subject, body, kind, status, created_at) VALUES (?, 's', 'code 123456', 'otp-staff', 'sent', 1)").run(ORG);
+    expect(test.wrong(ORG)).toBe("000000");
   });
 });

@@ -109,9 +109,9 @@ describe("B6: after any sequence of requests a known and an unknown candidate le
     for (const e of real) await rec(start, place(1), { email: e });                 // prime a place with known requests
     await rec(start, place(1), { email: candidate });                                // the candidate
     await rec(start, place(1), { email: candidate });                                // asked again
-    await rec(verify, place(1), { email: candidate, code: "000000" });              // a wrong try
-    await rec(verify, place(2), { email: candidate, code: "111111" });
-    for (const e of ["made1@sample.example", "made2@sample.example"]) { await rec(start, place(1), { email: e }); await rec(verify, place(1), { email: e, code: "000000" }); }
+    await rec(verify, place(1), { email: candidate, code: w.wrong(candidate) });              // a wrong try
+    await rec(verify, place(2), { email: candidate, code: w.wrong(candidate) });
+    for (const e of ["made1@sample.example", "made2@sample.example"]) { await rec(start, place(1), { email: e }); await rec(verify, place(1), { email: e, code: w.wrong(e) }); }
     for (const e of more) await rec(start, place(1), { email: e });                  // runs the place into its share
     for (let i = 0; i < 6; i++) await rec(start, place(1), { email: candidate });    // per-address limits
     await rec(start, place(2), { email: candidate }); await rec(start, place(3), { email: candidate }); await rec(start, place(4), { email: candidate });

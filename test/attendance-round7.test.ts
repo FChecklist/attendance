@@ -438,7 +438,14 @@ describe("5. my / mine / your / yours in text the server builds", () => {
     expect(found).toEqual([]);
   });
 
-  // (the source's next test, "the notes the team reads have none: KNOWLEDGE.md, CHANGELOG.md, ASSUMPTIONS.md and README.md", is A11: the notes are rewritten there; README.md and KNOWLEDGE.md still say "your rules" about the library)
+  // A11: the source's test "the notes the team reads have none: KNOWLEDGE.md, CHANGELOG.md, ASSUMPTIONS.md and README.md". Changed: the list also holds SECURITY.md, MIGRATION-MAP.md and the two new
+  // notes of docs/ (SNAPSHOT-USE.md, OPEN-FINDINGS.md); the other files of docs/ are working papers (HINDI-NEW.md quotes the Hindi lines) and TEST-MAP.md names the test titles, so they are left out.
+  // A11 flagged and reworded nine lines (eight of README.md, one of KNOWLEDGE.md): eight said a possessive word about the library's caller, one quoted the words.
+  const NOTES = ["README.md", "KNOWLEDGE.md", "CHANGELOG.md", "ASSUMPTIONS.md", "SECURITY.md", "MIGRATION-MAP.md", "docs/SNAPSHOT-USE.md", "docs/OPEN-FINDINGS.md"];
+  test("the notes the team reads have none: README, KNOWLEDGE, CHANGELOG, ASSUMPTIONS, SECURITY, MIGRATION-MAP and the two new notes in docs/", () => {
+    expect(possessivesIn("Check this against your own rules.\nThe caller's storage.\nMine is not.").length).toBe(2);   // the scan sees a planted line and does not see "the caller's"
+    for (const f of NOTES) expect(read(f).split("\n").filter((line) => possessivesIn(line).length), f).toEqual([]);
+  });
 
   test("the live texts have none: every message, the modes, the upload reasons, the countries, the CSV sheets, the e-mailed codes and what the API says", async () => {
     const s = await society(); const sid = (await mk(s, "in_person")).json.session.id;

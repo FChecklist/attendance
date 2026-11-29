@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 
 const LIMIT_MS = 2000;     // about 2 seconds on the build machine (A8 fix round 2; it was 4); the real times are printed and are below it
+const TRIES = 3;           // a run over the limit is repeated; the test fails only when all TRIES runs are over it (a killed run is a hang and is not repeated)
 const KILL_MS = 15_000;    // the old code takes minutes to hours: killed here, and the test fails
 const worker = fileURLToPath(new URL("./stress/worker.ts", import.meta.url));
 
@@ -31,12 +32,15 @@ describe("worst-case sheets finish in seconds, in time proportional to their siz
   });
   for (const name of names) {
     test(`${name}: under ${LIMIT_MS / 1000} s`, async () => {
-      const r = await run(name);
+      // A11: a wall-clock limit must not fail by chance (a busy CI machine, a pause of the garbage collector). The quadratic code this guards against is slower by a factor of thousands
+      // and is slow EVERY time; a chance slow run is not. So a slow run is repeated, up to TRIES runs in all, and the test fails only if every run is slow. A wrong outcome is never retried away.
+      let r = await run(name);
+      for (let k = 1; k < TRIES && !(r.ms < LIMIT_MS) && r.ms !== Infinity; k++) { const again = await run(name); if (again.outcome !== r.outcome) { r = { ms: Infinity, outcome: `the outcome changed between runs: ${r.outcome} / ${again.outcome}` }; break; } if (again.ms < r.ms) r = again; }
       times.push([name, r.ms]);
       console.log(`  ${String(r.ms).padStart(6)} ms  ${String(r.rssMB ?? "?").padStart(4)} MB rss  ${name}  -> ${r.outcome}`);
       if (name.startsWith("worst accepted")) expect(r.outcome, name).toBe("ok");   // these files must be ACCEPTED (a refusal would hide the cost)
       expect(r.ms, `${name}: ${r.outcome}`).toBeLessThan(LIMIT_MS);
-    }, KILL_MS + 20_000);
+    }, TRIES * KILL_MS + 20_000);
   }
   test("the slowest case, for the record", () => {
     const worst = [...times].sort((a, b) => b[1] - a[1])[0];
