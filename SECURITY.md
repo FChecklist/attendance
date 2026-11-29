@@ -16,6 +16,19 @@ Codes are six digits, stored only as an HMAC with the pepper, valid 10 minutes, 
 
 Who may sign in is checked at the start, when the code is used, and on every request of a session: a voter must be on the NEWEST snapshot of the list (a person a newer file left out gets no code, cannot use one, and their member session stops working); staff must be an active member of some list, the host seat or on `ORGANIZERS` (a person removed from every list is unknown again, even if they once signed in, and their staff session stops working). An address must be letters, marks and digits of any script plus `. _ % + ' -` in the part before the @ and letters, marks, digits and `-` in dotted labels after it; `, ; < > ( ) " \ / =` and the like are refused (`addressOf`). It is stricter than the source in two rare cases: a dot at the end of the part before the @ (a dot just before the @) and a domain label that starts or ends with `-` (a label such as `-b` in `x.-b.com`) are refused, so a signed snapshot file holding such an address is refused as a whole (422, nothing written); correct that address in the source list and sign the file again. `TEST_MODE` is ignored over https and wherever a mail or Turnstile secret is set (`src/mode.ts`). Nothing is logged but one fixed line for an unexpected error. A sign-in code is never stored in the outbox outside test mode.
 
+## Sessions and marks (A7)
+
+What the code enforces (src/attendance.ts; tests in test/attendance-attacks.test.ts): every team route needs a staff session (`att` cookie; a voter's `attm` token is not one) and an active membership of THAT list, read on every request, so a removed co-organizer is refused at once; the role table is in the code (`CAN`). A voter's routes need their own member session for that list. A person a newer snapshot left out cannot be marked or mark themselves in a session still open, checked again inside the writing batch. Marks, people, snapshots and sessions are append-only (schema). The signed audit lines hold private codes and ids only. Sheet cells that could start a spreadsheet formula get a leading apostrophe. No attendance route sends mail.
+
+Limits, said plainly:
+- **An erased list answers 410 to any signed-in staff person, before the role check.** The list id is a random 72-bit value, so this does not let a stranger find lists, but a person who knows an erased list's id learns that it was erased. A person with no session at all gets 401 first.
+- **Marks cannot be undone.** A wrong mark stays (a mark is a record); only the erase of the whole list removes it.
+- **No limit of its own on marks and sheet downloads.** A signed-in team member can make many marks (one per person per session) and many sheet downloads; each download writes a line to the signed audit chain, so a co-organizer can make that chain longer. The sign-in limits (A6) are the only rate limits.
+- **A person who is on the file but may not attend can sign in** (A6 lets anyone on the newest snapshot in); they see counts only, mark nothing, and the title and place stay hidden from them.
+- **The exported sheet differs from the stored text by one apostrophe** for a cell that could be read as a formula (for example an e-mail ID that starts with `+` or `-`).
+- **Counts of an open session move** when a newer snapshot arrives (people it leaves out and who have no mark stop counting); a closed session's counts do not.
+- The public pages are `no-store`; any public caching rule is slice A12.
+
 ## Vendored code
 
 `src/vendor/` is copied from another repository and pinned by `VENDOR.lock`. CI fails on drift (`bun run check:vendor`). Do not edit those files in place.

@@ -1,0 +1,123 @@
+// Ported from voter-list test/attendance-round8.test.ts (A7): blocks 1 and 2.
+//   1 the public session list shows no title or place for any kind of list     (a Voter List here; the four uploaded-sheet tests are A8)
+//   2 an e-mail ID is one person however it is typed
+// Block 3 (cache rules) is A12 (this router answers every request no-store) and block 4 (version and commits) is rewritten by A11. See TEST-MAP.md.
+// Block 2 changed in one way that is a decision, not an accident: ONE address normal form (`addressOf`, src/person.ts) is used everywhere. White space and capitals are tidied, as before; a typed
+// "mailto:" or a trailing comma is NOT turned into an address (the source's cleanEmail did): it is refused, so it is no person at all. The sign-in already refuses such text (A6).
+import { describe, expect, test } from "bun:test";
+import { pseudonym } from "../src/audit";
+import * as attendance from "../src/attendance";
+import { enrolVoter, keyOf, makeHarness, newList, SEED, waiting, type Harness } from "./harness";
+
+const START = Date.UTC(2026, 11, 5, 12, 30); // 2026-12-05T18:00 in India
+const SELF_MARK_TIME = START - 10 * 60_000;
+
+/** A Voter List with one approved voter (Asha, flat A-1) and one online session. */
+async function voterList(h: Harness) {
+  const { jar, sid, slug } = await newList(h);
+  await enrolVoter(h, slug, "asha@sample.example", { unit: "A-1", name: "Asha Sample", mobile: "9000000201" });
+  await h.call("POST", `/api/lists/${sid}/records/decide`, { items: await waiting(h, sid, jar), decision: "approve" }, jar);
+  const made = await h.call("POST", `/api/lists/${sid}/attendance/sessions`, { title: "Annual meeting", startsAt: "2026-12-05T18:00", place: "Club house", mode: "online" }, jar);
+  expect(made.status).toBe(201);
+  return { jar, sid, slug, aid: made.json.session.id as string };
+}
+const publicUrls = (slug: string, aid: string) => [`/api/v/${slug}/attendance`, `/api/v/${slug}/attendance/${aid}`];
+const oneOf = (r: { json: any }) => (r.json.sessions ? r.json.sessions[0] : r.json.session);
+
+// ------------------------------------------------------------------------------------------------------------------ 1
+describe("1. the public session list shows no title or place for any kind of list", () => {
+  // (the four tests of a list made from an uploaded sheet are A8: there is no upload list in this slice)
+  test("a Voter List is unchanged: a stranger sees neither, a voter who is on it and signed in sees both, the team sees both", async () => {
+    const h = await makeHarness(); const s = await voterList(h);
+    for (const url of publicUrls(s.slug, s.aid)) { const r = await h.call("GET", url); expect(r.text, url).not.toContain("Annual meeting"); expect(r.text, url).not.toContain("Club house"); }
+    const asha = await h.member(s.slug, "asha@sample.example");
+    for (const url of publicUrls(s.slug, s.aid)) expect(oneOf(await h.call("GET", url, undefined, asha)), url).toMatchObject({ title: "Annual meeting", place: "Club house" });
+    expect((await h.call("GET", `/api/lists/${s.sid}/attendance/sessions`, undefined, s.jar)).json.sessions[0]).toMatchObject({ title: "Annual meeting", place: "Club house" });
+  });
+
+  test("signed in with a code but not allowed to attend: still sees neither (the stranger of the source cannot sign in at all, A6)", async () => {
+    const h = await makeHarness(); const s = await voterList(h);
+    const seed = await h.member(s.slug, SEED.emailId);
+    for (const url of publicUrls(s.slug, s.aid)) { const r = await h.call("GET", url, undefined, seed); expect(r.status).toBe(200); expect(r.text, url).not.toContain("Annual meeting"); expect(r.text, url).not.toContain("Club house"); }
+  });
+});
+
+// ------------------------------------------------------------------------------------------------------------------ 2
+describe("2. an e-mail ID is one person however it is typed", () => {
+  /** A list where one e-mail ID (with a +tag) is on two flats, and another is on one flat. The harness gives the addresses in the one normal form, as the signed snapshot does. */
+  async function family() {
+    const h = await makeHarness(); const s = await voterList(h);
+    await enrolVoter(h, s.slug, "family+tag@sample.example", { unit: "C-3", name: "Chitra Family" });
+    await enrolVoter(h, s.slug, "family+tag@sample.example", { unit: "D-4", name: "Dev Family" });
+    await h.call("POST", `/api/lists/${s.sid}/records/decide`, { items: await waiting(h, s.sid, s.jar), decision: "approve" }, s.jar);
+    // the session of the source was made after the people were on the list: make a session on this newest snapshot
+    const aid = (await h.call("POST", `/api/lists/${s.sid}/attendance/sessions`, { title: "Annual meeting", startsAt: "2026-12-05T18:00", place: "Club house", mode: "online" }, s.jar)).json.session.id as string;
+    const list = (await attendance.getList(h.env, s.sid))!;
+    return { h, ...s, aid, list, c3: keyOf(h, s.sid, { unit: "C-3" }), d4: keyOf(h, s.sid, { unit: "D-4" }), a1: keyOf(h, s.sid, { unit: "A-1" }) };
+  }
+  type F = Awaited<ReturnType<typeof family>>;
+  const marked = (f: F) => f.h.raw.query("SELECT person_key, marked_by FROM att_marks").all() as { person_key: string; marked_by: string }[];
+
+  test("the e-mail ID is stored in one normal form: the snapshot import writes lower case and nothing around it, and the database refuses anything else", async () => {
+    const f = await family();
+    expect(f.h.raw.query("SELECT email_id FROM att_people WHERE unit IN ('C-3', 'D-4') AND snapshot_id = (SELECT id FROM att_snapshots WHERE list_id = ? ORDER BY seq DESC LIMIT 1) ORDER BY unit").all(f.sid)).toEqual([{ email_id: "family+tag@sample.example" }, { email_id: "family+tag@sample.example" }]);
+    // the older rows of the source, saved with spaces and capitals, cannot exist here: the database refuses them (migrations/0001_core.sql)
+    const snap = f.h.raw.query("SELECT id FROM att_snapshots WHERE list_id = ? ORDER BY seq DESC").get(f.sid) as { id: string };
+    const ins = (email: string) => f.h.raw.query("INSERT INTO att_people (list_id, snapshot_id, person_key, source, unit, unit_key, email_id, name, capacity, mobile, can_attend) VALUES (?, ?, ?, 'snapshot', 'Z-9', 'Z9', ?, 'Zed', 'Owner', '', 1)").run(f.sid, snap.id, "a".repeat(64), email);
+    expect(() => ins(" FAMILY+Tag@Sample.Example ")).toThrow(); expect(() => ins("FAMILY+Tag@Sample.Example")).toThrow();
+  });
+
+  test("however the e-mail ID is typed (spaces, capitals, a +tag), it finds both of its flats; typing mailto: or a trailing comma finds nobody", async () => {
+    const f = await family();
+    for (const typed of ["family+tag@sample.example", "  Family+Tag@Sample.Example ", "FAMILY+TAG@SAMPLE.EXAMPLE"]) {
+      const mine = await attendance.myRows(f.h.env, f.list, typed);
+      expect(mine.rows.map((r) => r.unit).sort(), typed).toEqual(["C-3", "D-4"]);
+    }
+    for (const typed of ["mailto:family+tag@sample.example", "family+tag@sample.example,"]) expect((await attendance.myRows(f.h.env, f.list, typed)).rows, typed).toEqual([]);   // changed: one normal form
+    // another e-mail ID is another person
+    expect((await attendance.myRows(f.h.env, f.list, " ASHA@sample.example ")).rows.map((r) => r.unit)).toEqual(["A-1"]);
+  });
+
+  test("a +tag is part of the e-mail ID: the same address without it is another person and is not on the list", async () => {
+    const f = await family();
+    expect((await attendance.myRows(f.h.env, f.list, "family@sample.example")).rows).toEqual([]);
+    await expect(attendance.markSelf(f.h.env, SELF_MARK_TIME, f.list, "family@sample.example", f.aid, f.c3)).rejects.toMatchObject({ status: 403, code: "not_on_list" });
+    expect(marked(f)).toEqual([]);
+  });
+
+  test("one e-mail ID marks one person in a session, however each try is typed; the same flat again is 'already present'; nothing is counted twice", async () => {
+    const f = await family();
+    const first = await attendance.markSelf(f.h.env, SELF_MARK_TIME, f.list, "  FAMILY+Tag@Sample.Example ", f.aid, f.c3);
+    expect(first).toMatchObject({ ok: true, present: true, unit: "C-3", method: "email" });
+    await expect(attendance.markSelf(f.h.env, SELF_MARK_TIME, f.list, "FAMILY+TAG@sample.example", f.aid, f.d4)).rejects.toMatchObject({ status: 409, code: "one_per_email" });
+    await expect(attendance.markSelf(f.h.env, SELF_MARK_TIME, f.list, " Family+Tag@Sample.Example ", f.aid, f.c3)).rejects.toMatchObject({ status: 409, code: "already_present" });
+    // changed: a typed "mailto:" or trailing comma is no address here, so it marks nobody and is refused as "not on the list" (the source tidied it)
+    await expect(attendance.markSelf(f.h.env, SELF_MARK_TIME, f.list, "mailto:family+tag@sample.example", f.aid, f.d4)).rejects.toMatchObject({ status: 403, code: "not_on_list" });
+    await expect(attendance.markSelf(f.h.env, SELF_MARK_TIME, f.list, "Family+Tag@Sample.Example,", f.aid, f.c3)).rejects.toMatchObject({ status: 403, code: "not_on_list" });
+    const rows = marked(f);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEqual({ person_key: f.c3, marked_by: await pseudonym(f.h.env, "family+tag@sample.example") }); // the private code is the same whichever way the e-mail ID was typed
+    expect((await attendance.publicSession(f.h.env, f.list, f.aid)).body.session.counts).toEqual({ eligible: 3, present: 1 });
+    // a second session starts again
+    const two = (await f.h.call("POST", `/api/lists/${f.sid}/attendance/sessions`, { title: "Second", startsAt: "2026-12-05T18:00", place: "Hall", mode: "online" }, f.jar)).json.session.id as string;
+    expect((await attendance.markSelf(f.h.env, SELF_MARK_TIME, f.list, "FAMILY+TAG@sample.example", two, f.d4)).unit).toBe("D-4");
+  });
+
+  test("a voter signed in for the link: both flats show, and the second flat is refused (the case of an older row with spaces and capitals cannot exist, see the first test)", async () => {
+    const f = await family();
+    f.h.clock.now = SELF_MARK_TIME;
+    const jar = await f.h.member(f.slug, "family+tag@sample.example");
+    const me = await f.h.call("GET", `/api/v/${f.slug}/attend/me`, undefined, jar);
+    expect(me.json.rows.map((r: { unit: string }) => r.unit).sort()).toEqual(["C-3", "D-4"]);
+    const here = (voterId: string) => f.h.call("POST", `/api/v/${f.slug}/attendance/${f.aid}/here`, { voterId }, jar);
+    expect((await here(f.c3)).status).toBe(200);
+    const second = await here(f.d4); expect(second.status).toBe(409); expect(second.json.code).toBe("one_per_email");
+    expect(marked(f)).toHaveLength(1);
+  });
+
+  test("the team marks by flat: a team member's own e-mail ID is tidied for the private code too", async () => {
+    const f = await family();
+    expect((await f.h.call("POST", `/api/lists/${f.sid}/attendance/sessions/${f.aid}/mark`, { voterId: f.c3 }, f.jar)).status).toBe(200);
+    expect(marked(f)).toEqual([{ person_key: f.c3, marked_by: await pseudonym(f.h.env, "organizer@sample.example") }]);
+  });
+});

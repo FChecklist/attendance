@@ -1,0 +1,152 @@
+# TEST-MAP: what became of the source attendance tests (slice A7)
+
+Source: voter-list branch `split-source` (commit in `VENDOR.lock`), the five attendance test files that A7's scope touches: `attendance.test.ts`, `attendance-round7.test.ts`, `attendance-round8.test.ts`, `attendance-round13.test.ts`, `attendance-round15.test.ts`.
+Every test of those files is listed with its line in the source. PLAN-AT1 section 5 asked for "every assertion about Attendance behaviour kept"; a table, not "unchanged".
+
+Words: **kept** = same text, same assertions. **changed** = the behaviour asserted is the same, but the set-up or a database column differs (the reason is written), or the old input is no longer possible (said). **deferred** = belongs to a later slice, which has the code the test needs. **dropped** = the thing it tested no longer exists (said why, and what replaces it). **stays in Voter List** = tests Voter List behaviour.
+
+How the ported files get their lists: `test/harness.ts` has the exports of the Voter List harness (`makeHarness`, `newList`, `enrolVoter`, `waiting`, `Jar`) built on the A5 intake and A6 sign-in. It stands in for the Voter List: `newList` imports a first made-up signed snapshot (it needs one person, so it holds one SEED person who may not attend: `list.seed@sample.example`, never counted or shown); `enrolVoter` stages a person; a call to `/api/lists/<id>/records/decide` (a Voter List route, answered by the harness, not by the router: a test pins that the router has no such route) approves the staged people and imports a newer signed snapshot through the real intake. Attendance sees only snapshots.
+
+Counts of these 100 source tests: 3 kept, 38 changed, 52 deferred, 4 dropped, 3 stay in Voter List.
+Ported files in this repo: `test/attendance.test.ts` (13 tests), `test/attendance-round7.test.ts` (16), `test/attendance-round8.test.ts` (8), `test/attendance-round13.test.ts` (3), `test/attendance-round15.test.ts` (5), plus the new `test/attendance-attacks.test.ts` (23). `test/scan.ts` is copied from the source (used by the round 7 test).
+
+Rules that CHANGED on purpose (each is in CHANGELOG 0.12.0 and the README):
+1. **A session keeps the list it was made on** (M7). A person a newer file adds is not in an older session; a person a newer file leaves out (or who moves flat: a new person key, M2) cannot be marked and cannot mark in a session still open. A closed session shows everyone of its snapshot.
+2. **One address normal form** (`addressOf`): a typed `mailto:...` or a trailing comma is no address here (the source's `cleanEmail` tidied it). Spaces and capitals are still tidied.
+3. **No stranger sign-in** (A6): "signed in but not on the list" can only be someone on the file who may not attend.
+4. **The audit line of a mark no longer carries the flat** (the source masked a phone-like or e-mail-like flat but kept others; a flat can hold a name, and the plan asks for audit lines without names).
+5. **Every exported sheet cell that could start a formula gets a leading apostrophe**, also after white space or an invisible character (the source only did the plain case, in the CSV writer, which still runs second).
+6. **An erased list is 410 on every route, before the role check**, for any signed-in staff person (the source answered 410 only after a role was found).
+
+### attendance.test.ts
+
+| Source test (line) | What became of it |
+|---|---|
+| [attendance sessions] only the Organizer creates a session; bad input is refused (20) | changed: set-up through the harness (the harness stands in for the Voter List); assertions unchanged |
+| [attendance sessions] a co-organizer marks present; a second mark for the same voter is refused, in the API and in the database (31) | changed: set-up; the raw INSERT uses the new mark columns (list_id, snapshot_id, person_key); assertions unchanged |
+| [attendance sessions] a voter marks themselves only in an online session, with a verified e-mail ID (42) | changed: a stranger cannot sign in at all since A6 (no code is sent to an address that is not on the list), so "signed in but not on the list" is the seed person, who is on the file but may not attend; same code `not_on_list`; column names |
+| [attendance sessions] a closed session takes no more marks; closing is written to the trail (60) | changed: set-up through the harness (the harness stands in for the Voter List); assertions unchanged |
+| [attendance sessions] masking for a co-organizer; the public count carries no personal data; the audit trail has codes only and still verifies (69) | changed: the audit export route is a later slice, so the chain is read with `auditAll` and `verifyAudit`; the same words are searched for |
+| [attendance sessions] only people on the list who may attend can be marked (84) | changed: `UPDATE voters SET can_attend = 0` becomes a newer snapshot that says it (`setCanAttend`); same two assertions |
+| [Excel path for an organizer with no Vote] the template downloads as .xlsx and .csv with the voter list columns including the e-mail ID (94) | deferred to A8: template download |
+| [Excel path for an organizer with no Vote] preview refuses rows with no e-mail ID and says why; upload makes a list that works for sessions and marks (100) | deferred to A8: roster upload makes a list |
+| [Excel path for an organizer with no Vote] a sheet where no row has an e-mail ID is refused; a stranger cannot upload; a bad file is a clear error (120) | deferred to A8: roster upload refusals |
+| [attendance audit fixes (0.2.1)] erasing a list with sessions and marks works; a plain delete or update of a mark is still refused (129) | changed: the erase route is a later slice: the erase runs as `eraseListStatements` in one `commit` (as test/erase.test.ts does); mark columns; same assertions |
+| [attendance audit fixes (0.2.1)] public attendance routes answer 410 for an erased list (148) | changed: `UPDATE societies` becomes `UPDATE att_lists`; same assertions |
+| [attendance audit fixes (0.2.1)] title and place are capped and lose control characters (155) | changed: set-up through the harness (the harness stands in for the Voter List) |
+| [attendance audit fixes (0.2.2)] sign-in and self-mark answer 410 for an erased list (164) | changed: `UPDATE att_lists`; same assertions |
+| [attendance audit fixes (0.2.2)] a title of 81 letters is refused by the code, and by the database (173) | changed: the raw INSERT into att_sessions has the new columns (list_id, snapshot_id); same assertions |
+| [attendance audit fixes (0.2.2)] a voter cannot mark themselves more than 12 hours after the start; the team still can (180) | changed: set-up through the harness (the harness stands in for the Voter List) |
+| [attendance audit fixes (0.2.2)] a voter can still mark themselves exactly 12 hours after the start (189) | changed: set-up through the harness (the harness stands in for the Voter List) |
+| [attendance audit fixes (0.2.2)] an unknown country is refused, not given India time (196) | deferred to A8: country of a roster upload |
+| [attendance audit fixes (0.2.2)] the roster preview needs a listed Organizer, like the upload (206) | deferred to A8: roster preview |
+| [attendance audit fixes (0.2.2)] a roster upload list: Voter List staff routes refuse it, attendance routes work; the name is cleaned and capped at 80 (217) | deferred to A8: roster upload list |
+| [attendance audit fixes (0.2.2)] migration 0011 can run twice (232) | dropped: migration 0011 is folded into migrations/0001_core.sql (MIGRATION-MAP.md); the 80-letter trigger is tested two tests above, and by test/schema.test.ts |
+
+### attendance-round7.test.ts
+
+| Source test (line) | What became of it |
+|---|---|
+| [1. the public session list of a Voter Li] a visitor who is not signed in sees the time, how, state and counts, but no title and no place (31) | changed: set-up through the harness (the harness stands in for the Voter List) |
+| [1. the public session list of a Voter Li] signed in with a code but not on the list: still no title and no place (43) | changed: the stranger of the source cannot sign in (A6); the seed person, signed in but not allowed to attend, is used; same assertions |
+| [1. the public session list of a Voter Li] a voter who is on the list and signed in for this link sees the title and place; that answer is never cached (50) | changed: set-up through the harness (the harness stands in for the Voter List) |
+| [1. the public session list of a Voter Li] being verified for another list does not unlock this one (62) | changed: set-up through the harness (the harness stands in for the Voter List) |
+| [1. the public session list of a Voter Li] the staff pages still see every title and place (74) | changed: set-up through the harness (the harness stands in for the Voter List) |
+| [2. one e-mail ID marks one person in a s] the second flat of the same e-mail ID is refused with a plain message, and nothing is written (84) | changed: set-up through the harness (the harness stands in for the Voter List); the stored mark is read by `person_key` |
+| [2. one e-mail ID marks one person in a s] the message explains the rule and the way out, in plain words (98) | kept |
+| [2. one e-mail ID marks one person in a s] the database refuses it too, whatever the code does (106) | changed: the raw INSERT has the new mark columns; same three assertions |
+| [2. one e-mail ID marks one person in a s] two requests at the same moment still give one mark (117) | changed: set-up through the harness (the harness stands in for the Voter List) |
+| [2. one e-mail ID marks one person in a s] two requests for the same flat at the same moment keep the old answer, already marked present, for an e-mail ID on one flat and for one on two flats (127) | changed: set-up through the harness (the harness stands in for the Voter List) |
+| [2. one e-mail ID marks one person in a s] the team is not held to the e-mail rule: an Organizer who is also on the list and marked themselves by e-mail code can still mark other people (138) | changed: the Organizer is put on the list BEFORE the session is made: a session keeps the list it was made on (PLAN-AT1 M7), a newer file does not add anyone to it. Same assertions. A new test in attendance-attacks.test.ts pins that rule |
+| [2. one e-mail ID marks one person in a s] the team can still mark the other flat; another session allows one mark again; other e-mail IDs are not affected (151) | changed: set-up through the harness (the harness stands in for the Voter List) |
+| [2. one e-mail ID marks one person in a s] the same-moment close and the already-closed answers come from the one message list (163) | kept |
+| [2. one e-mail ID marks one person in a s] migration 0012 can run twice (170) | dropped: migration 0012 is folded into migrations/0001_core.sql; the one-self-mark index and trigger are tested by test/schema.test.ts and by the mark tests of this slice |
+| [3. the co-organizer's view: CSV, find bo] the session says which view it is: full for the Organizer, limited for a co-organizer (181) | changed: set-up through the harness (the harness stands in for the Voter List) |
+| [3. the co-organizer's view: CSV, find bo] the co-organizer's sheet is the limited view and says so in its column names and file name; the Organizer's sheet is as before (187) | changed: set-up through the harness (the harness stands in for the Voter List) |
+| [3. the co-organizer's view: CSV, find bo] a co-organizer finds a person by flat or member ID only, not by name; the Organizer can use both (202) | changed: set-up through the harness (the harness stands in for the Voter List) |
+| [3. the co-organizer's view: CSV, find bo] the page shows the limited view to a co-organizer, and the find box asks for a flat or member ID only (224) | deferred to A9: runs public/assets/attendance.js on a fake page |
+| [3. the co-organizer's view: CSV, find bo] the page shows the full view to the Organizer, and the find box also takes a name (229) | deferred to A9: page |
+| [3. the co-organizer's view: CSV, find bo] the page follows the view the server names, not the role: when they differ, the server's view is the one shown (234) | deferred to A9: page |
+| [3. the co-organizer's view: CSV, find bo] when the answer has no view, the page follows the role (a co-organizer is shown the limited view) (238) | deferred to A9: page |
+| [4. Hindi for the texts the server builds] the one list of server-built texts holds the modes, the upload reasons, the country names and every message, and each has Hindi (307) | deferred to A10: Hindi: the one list of server texts (src/error-messages.ts is here now; the Hindi file is not) |
+| [4. Hindi for the texts the server builds] the mode texts the session views carry (modeText) are the ones in the list, each with its own Hindi (315) | deferred to A10: Hindi |
+| [4. Hindi for the texts the server builds] a server message that is built in another file cannot slip in without Hindi: upload errors, code limits, conflicts, guards (323) | deferred to A10: Hindi |
+| [4. Hindi for the texts the server builds] the messages a person meets when a title, place or list name holds a phone number have Hindi (335) | deferred to A10: Hindi |
+| [4. Hindi for the texts the server builds] the count in the sessions table (3 of 10) and the country names show in Hindi (344) | deferred to A10: Hindi |
+| [4. Hindi for the texts the server builds] the Hindi is real Hindi, not the English again (349) | deferred to A10: Hindi |
+| [4. Hindi for the texts the server builds] no Hindi on a consent line: none of the added lines is about the Terms, agreeing, accepting, rules or permission, and the notice still has none (354) | deferred to A10: consent-line scan of hi.js |
+| [4. Hindi for the texts the server builds] the Hindi consent scan catches each of its words: a Hindi line with any one of them fails the scan (360) | deferred to A10: consent-line scan |
+| [4. Hindi for the texts the server builds] no Hindi key or value anywhere in hi.js is about the Terms, agreeing, accepting, rules or permission, so a Hindi consent line for any page cannot slip in (389) | deferred to A10: consent-line scan |
+| [4. Hindi for the texts the server builds] a Hindi line changed after review is no longer exempt, and the English keys of hi.js have no my / mine / your / yours apart from the one allowed sentence (397) | deferred to A10: possessive words in hi.js |
+| [4. Hindi for the texts the server builds] a fault inside the sheet reader or the decoder shows That file could not be read, never its own words; the reader's own messages still show, each with Hindi (404) | deferred to A8: the sheet reader's messages, which only the roster upload shows |
+| [4. Hindi for the texts the server builds] the list of lines for a native Hindi reader is exactly the lines added, in number and in words, so dropping one fails (417) | deferred to A10: Hindi |
+| [4. Hindi for the texts the server builds] the pages use exactly the added page texts, and every one of them is in the page script (435) | deferred to A10: page texts |
+| [5. my / mine / your / yours in text the ] the scanner finds each word, ignores other words, and allows only the one exact sentence (443) | deferred to A10: wording scan |
+| [5. my / mine / your / yours in text the ] the literal scanner reads template literals properly, so a word inside ${ } cannot hide (449) | deferred to A10: wording scan |
+| [5. my / mine / your / yours in text the ] no source file or page that builds text for people has one: src, functions, dev server, scripts, scripts of the pages and the pages (454) | deferred to A10: wording scan of every source file and page |
+| [5. my / mine / your / yours in text the ] the notes the team reads have none: KNOWLEDGE.md, CHANGELOG.md, ASSUMPTIONS.md and README.md (docs/ holds working papers, not screen text, and is left out) (466) | deferred to A11: wording scan of the notes (docs) |
+| [5. my / mine / your / yours in text the ] the live texts have none: every message, the modes, the upload reasons, the countries, the CSV sheets, the e-mailed codes and what the API says (470) | deferred to A10: wording scan of the live texts |
+| [6. a failed first load shows a kind erro] ${P.name}: a ${status // "dropped connection"} answer shows the kind line and a Try again button; pressing it loads the page (521) | deferred to A9: page: failed first load |
+| [6. a failed first load shows a kind erro] a retry that fails again shows the line and the button again, and a later success loads the page (535) | deferred to A9: page |
+| [6. a failed first load shows a kind erro] organizer page: the sessions of the chosen list failing to load also shows the line and the button (543) | deferred to A9: page |
+| [6. a failed first load shows a kind erro] voter page: the call for this e-mail ID failing (not 401) also shows the line and the button (554) | deferred to A9: page |
+| [6. a failed first load shows a kind erro] a fault in the page itself (not an answer from the server) shows the same kind line and button, without the script's own words (559) | deferred to A9: page |
+| [6. a failed first load shows a kind erro] the answers that already had their own page are unchanged: 401 opens sign-in, 410 says the list is closed, neither shows the retry (566) | deferred to A9: page |
+| [6. a failed first load shows a kind erro] the error words are plain and kind: no my / your, and the line is in the message list (573) | deferred to A9: page |
+| [6. a failed first load shows a kind erro] the voter page explains the one-person rule to an e-mail ID that is on more than one flat, and not to one that is on a single flat (578) | deferred to A9: page |
+| [the voter page header] a signed-in voter sees the e-mail ID and a Sign out button, not the names of page parts (replaceChildren takes children, not an array) (592) | deferred to A9: page header |
+
+### attendance-round8.test.ts
+
+| Source test (line) | What became of it |
+|---|---|
+| [1. the public session list shows no titl] a list made from an uploaded sheet: a stranger sees no title and no place, on both routes; time, how, state and counts stay (40) | deferred to A8: list made from an uploaded sheet |
+| [1. the public session list shows no titl] a list made from an uploaded sheet: signed in with a code but not on the list still sees neither (50) | deferred to A8: list made from an uploaded sheet |
+| [1. the public session list shows no titl] a list made from an uploaded sheet: a voter who is on it and signed in for its link sees the title and place, and that answer is never cached (56) | deferred to A8: list made from an uploaded sheet |
+| [1. the public session list shows no titl] the team's own page of a list made from an uploaded sheet still shows the title and the place (66) | deferred to A8: list made from an uploaded sheet |
+| [1. the public session list shows no titl] a Voter List is unchanged: a stranger sees neither, a voter who is on it and signed in sees both, the team sees both (72) | changed: set-up through the harness (the harness stands in for the Voter List); same assertions. A new test next to it checks the person who is on the file but may not attend |
+| [2. an e-mail ID is one person however it] the e-mail ID is stored tidied by the enrol and upload paths: a staff add, a file import, a sheet upload and a voter's own enrolment (96) | changed: replaced: the source tested the tidy-up of four Voter List paths (staff add, file import, sheet upload, voter's own enrolment); here the one path is the signed snapshot, whose addresses are in the one normal form (A5), so the test shows the stored form and that the database refuses spaces and capitals |
+| [2. an e-mail ID is one person however it] however the e-mail ID is typed (spaces, capitals, mailto:, a trailing comma, a +tag), it finds both of its flats (110) | changed: spaces, capitals and a +tag still find both flats; a typed `mailto:` or trailing comma is no longer tidied into an address (ONE normal form, `addressOf`, A6), so it finds nobody |
+| [2. an e-mail ID is one person however it] a +tag is part of the e-mail ID: the same address without it is another person and is not on the list (120) | changed: set-up through the harness (the harness stands in for the Voter List) |
+| [2. an e-mail ID is one person however it] one e-mail ID marks one person in a session, however each try is typed; the same flat again is 'already present'; nothing is counted twice (127) | changed: the same, and the two typings with `mailto:` or a trailing comma are now refused as `not_on_list` (no address); the private code is still the same for every accepted typing |
+| [2. an e-mail ID is one person however it] a row saved with spaces and capitals (an older row) still belongs to the signed-in voter: both flats show, and the second flat is refused (142) | dropped: an older row saved with spaces and capitals cannot exist: `att_people.email_id` is CHECKed (migrations/0001_core.sql). The rest of the test (both flats show, the second is refused) is kept in the test that follows the first one in the ported file |
+| [2. an e-mail ID is one person however it] the team marks by flat: a team member's own e-mail ID is tidied for the private code too (155) | changed: set-up through the harness (the harness stands in for the Voter List); column names |
+| [3. the public session list is cached onl] a request with no cookie at all may be cached for 30 seconds, and the answer varies by cookie (167) | deferred to A12: public cache rules: this router answers every request no-store |
+| [3. the public session list is cached onl] a request that carries any cookie is answered private, no-store (an unrelated cookie, an old or wrong code cookie, a staff cookie, a voter who is not on the list) (175) | deferred to A12: cache rules |
+| [3. the public session list is cached onl] a voter on the list, signed in, is answered private, no-store as before, and the cookie-less answer after it is still the public one (187) | deferred to A12: cache rules |
+| [4. the version, the commit fields and th] package.json, version.json (top and newest entry), CHANGELOG.md and KNOWLEDGE.md name the same version (200) | deferred to A11: version |
+| [4. the version, the commit fields and th] the commit fields are commits, the top one is the newest entry's, and no two releases name the same commit (0.3.3 and 0.3.2 did) (207) | deferred to A11: commit fields |
+| [4. the version, the commit fields and th] each commit field is a commit of this branch's history (checked whenever the history is there) (218) | deferred to A11: commit fields |
+| [4. the version, the commit fields and th] the newest entry names the parent of the commit that bumped the version (or the current HEAD while the bump is not committed yet) (227) | deferred to A11: commit fields |
+| [4. the version, the commit fields and th] ASSUMPTIONS.md records the round 8 decision on the public list (235) | deferred to A11: ASSUMPTIONS.md |
+
+### attendance-round13.test.ts
+
+| Source test (line) | What became of it |
+|---|---|
+| [1. a second mark by the same e-mail ID t] a rival mark inserted just before the batch gives the plain answer, code one_per_email, and exactly one mark stays (27) | changed: mark columns; the family is on the list before the session is made; same assertions |
+| [1. a second mark by the same e-mail ID t] a raw UNIQUE failure of the one-mark-per-e-mail index also gives the plain answer, not a 500 (33) | changed: set-up through the harness (the harness stands in for the Voter List) |
+| [1. a second mark by the same e-mail ID t] other failures are not hidden (39) | changed: set-up through the harness (the harness stands in for the Voter List) |
+| [2. the freeze flow has plain confirm but] the page offers a Yes, freeze anyway button that sets the same fields, and no acknowledgement checkbox (48) | stays in Voter List: the freeze buttons of the Voter List page |
+| [2. the freeze flow has plain confirm but] without the confirmation field the server still answers pending / warnings; with it true, the freeze goes through (55) | stays in Voter List: the Voter List freeze route |
+| [3. README, ASSUMPTIONS and KNOWLEDGE do ] no wrong claim about a tick before sending, a tick that the person agreed, or a tick for consent (72) | deferred to A11: docs scan |
+| [4. the version] the 0.3.8 entry stays, naming the head 1ec24618 it was built on (84) | deferred to A11: version and commit |
+
+### attendance-round15.test.ts
+
+| Source test (line) | What became of it |
+|---|---|
+| [1. the flat is frozen on the mark] a person moved to another flat keeps the old flat on a past session; a new session shows the new flat (22) | changed: the Organizer moves the person in the Voter List, which gives Attendance a NEW snapshot and a new person key (`moveVoter`); the past session keeps the old flat, a new session shows the new one; same assertions about the sheet and the people |
+| [1. the flat is frozen on the mark] migration 0015 backfills a mark made before it, from the voter's flat, and marks stay append-only (40) | dropped: migration 0015 is folded into migrations/0001_core.sql: `unit_at_mark` is NOT NULL from the start. Replaced by a test that a mark with no flat is refused and that no update of a mark is possible |
+| [1. the flat is frozen on the mark] no update of an existing mark is possible (52) | kept |
+| [2. removing and re-adding a person who h] the marks stay, the flat on the marks does not change, and no second voter row appears (59) | changed: removal and return are two newer snapshots (`removeVoter`, `addBack`); the person keeps one row per snapshot, the mark and its flat stay. A second test pins that a person who is off the list cannot be marked meanwhile |
+| [3. the version] 0.3.10 keeps its entry naming 9a8f91a8; migration 0015 is recorded (75) | deferred to A11: version |
+| [3. the version] the documents toggle has no unused id, and the migration number is used once (81) | stays in Voter List: the documents toggle of the Voter List page and migration numbering |
+
+### Other source attendance files (not read again for A7)
+
+PLAN-AT1 section 5 classifies them; this slice did not change that:
+- `attendance-pages.test.ts`, `attendance-round6.test.ts`, `attendance-round14.test.ts` §1-2: pages and scripts, **A9** (`attendance-round6` also reads `error-messages`, which is here now).
+- `attendance-round5.test.ts`: sign-in routes, **A6** (done, `test/signin*.test.ts`); its CSV part, **A3** (done, `test/sheet-reader.test.ts`).
+- `attendance-round10.test.ts` §1-3 (purge of a withdrawn voter, undo with a mark), `attendance-round12.test.ts` §1, `attendance-round14.test.ts` §3, `attendance-round16.test.ts` §1-2: **stay in Voter List**. Round 10 §2b (a mark is deletable only through the purge) is replaced by "only when the list is erased" in `test/schema.test.ts` (A4).
+- The version and commit tests of rounds 8, 10, 13, 14, 15, 16: **A11**.
