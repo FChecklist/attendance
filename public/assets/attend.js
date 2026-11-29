@@ -5,7 +5,8 @@
   const { el, api, toast, fail } = window.VL;
   const slug = location.pathname.split("/").filter(Boolean).pop();
   const A = (p) => `/api/v/${slug}${p}`;
-  const S = { pub: null, me: null, email: "", codeSent: false, pick: {} };
+  const S = { pub: null, me: null, email: "", codeSent: false, pick: {}, ep: 0, busy: new Set() };
+  // `ep` moves on sign-out and on every load; an answer that left before it moved is dropped. `busy` holds the marks in flight, so a second press sends nothing.
   const root = document.getElementById("app");
   const UPLOAD_LABEL = "Uploaded by the Organizer, not verified by a Voter List";
   const maskMail = (e) => (/@[^@.]+$/.test(e) ? e.replace(/^(.)[^@]*@/, "$1****@") : e.replace(/^(.).*(@)(.).*(\..+)$/, "$1****$2$3****$4"));
@@ -17,18 +18,22 @@
         el("div", { class: "row" }, el("button", { class: "btn brass", type: "button", on: { click: load } }, "Try again")))));
   }
   async function load() {
+    const ep = ++S.ep;
     try {
-      try { S.pub = await api("GET", A("/attendance")); } catch (e) {
+      let pub; try { pub = await api("GET", A("/attendance")); } catch (e) {
         if (e.status !== 410) throw e;
+        if (ep !== S.ep) return;
         document.getElementById("who").replaceChildren();
         root.replaceChildren(el("div", { class: "page" }, el("div", { class: "hero" }, el("h1", {}, "Attendance"), el("p", { class: "muted" }, "This list has been closed. Nothing can be marked here."))));
         return;
       }
-      try { S.me = await api("GET", A("/attend/me")); } catch (e) { if (e.status === 401) S.me = null; else throw e; }
+      let me; try { me = await api("GET", A("/attend/me")); } catch (e) { if (e.status === 401) me = null; else throw e; }
+      if (ep !== S.ep) return;   // a newer load, or a sign-out, came meanwhile: this answer is dropped
+      S.pub = pub; S.me = me;
       draw();
-    } catch (e) { drawFailed(e); }
+    } catch (e) { if (ep === S.ep) drawFailed(e); }
   }
-  async function signOut() { try { await api("POST", A("/logout"), {}); } catch { /* already out */ } S.me = null; S.codeSent = false; draw(); }
+  async function signOut() { try { await api("POST", A("/logout"), {}); } catch { /* already out */ } S.ep++; S.me = null; S.codeSent = false; draw(); }
 
   function draw() {
     const signedIn = !!S.me;
@@ -76,11 +81,11 @@
     const body = [el("h3", {}, s.title), el("p", { class: "small" }, window.VL.localTime(s.startsAt), s.place ? " | " + s.place : "", " | ", s.modeText)];
     if (s.mode !== "online") return el("section", { class: "card" }, body, el("p", { class: "note" }, "This session is not online. Please ask the Organizer or a co-organizer to mark present."));
     const btn = el("button", { class: "btn brass big", type: "button" }, "Mark present");
-    btn.addEventListener("click", () => window.VL.busy(btn, async () => {
+    btn.addEventListener("click", () => { if (S.busy.has(s.id)) return; S.busy.add(s.id); const ep = S.ep; return window.VL.busy(btn, async () => {
       err.clear();
-      try { await api("POST", A(`/attendance/${s.id}/here`), which ? { voterId: which.value } : {}); toast("Marked present."); S.pub = await api("GET", A("/attendance")); draw(); }
-      catch (x) { if (x.code === "already_present") { toast("Already marked present."); } else err.show(x.message); }
-    }));
+      try { await api("POST", A(`/attendance/${s.id}/here`), which ? { voterId: which.value } : {}); if (ep !== S.ep) return; toast("Marked present."); const pub = await api("GET", A("/attendance")); if (ep !== S.ep) return; S.pub = pub; draw(); }
+      catch (x) { if (ep !== S.ep) return; if (x.code === "already_present") { toast("Already marked present."); } else err.show(x.message); }
+    }).finally(() => { S.busy.delete(s.id); }); });
     // an e-mail ID counts as one person, so it can mark one person in a session even when it is on more than one flat: say so before the button, not only after a refusal
     const rule = many ? el("p", { class: "note" }, "This e-mail ID is on more than one flat. It counts as one person, so it can mark one person present in each session. To mark someone else, please ask the Organizer or a co-organizer.") : null;
     return el("section", { class: "card" }, body, which ? [el("label", { for: "w" + s.id }, "Flat / House / Member ID"), which] : null, rule, err, el("div", { class: "row" }, btn),

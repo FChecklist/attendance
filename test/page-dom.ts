@@ -10,7 +10,7 @@ export class FNode { parent: FEl | null = null; }
 export class FText extends FNode { constructor(public data: string) { super(); } }
 export class FEl extends FNode {
   tag = ""; attrs: Record<string, string> = {}; kids: FNode[] = []; listeners: Record<string, Array<(e: any) => unknown>> = {};
-  value = ""; disabled = false; files: Array<{ name: string; text: () => Promise<string> }> | undefined; hidden = false; selected = false; open = false; checked = false;
+  value = ""; disabled = false; files: Array<{ name: string; text: () => Promise<string>; bytes?: Uint8Array }> | undefined; hidden = false; selected = false; open = false; checked = false;
   get className() { return this.attrs.class ?? ""; } set className(v: string) { this.attrs.class = v; }
   get classList() { const s = this; return { add: (c: string) => { if (!s.className.split(" ").includes(c)) s.className = (s.className + " " + c).trim(); }, remove: (c: string) => { s.className = s.className.split(" ").filter((x) => x && x !== c).join(" "); } }; }
   get id() { return this.attrs.id ?? ""; }
@@ -44,7 +44,7 @@ export interface Page {
   toasts: string[]; requests: Array<{ method: string; path: string; headers: Record<string, string>; body: string | undefined }>;
 }
 
-export interface PageOpts { script: "attendance.js" | "attend.js"; env: Env; now: () => number; path?: string; https?: boolean; hash?: string; ip?: string }
+export interface PageOpts { script: "attendance.js" | "attend.js"; env: Env; now: () => number; path?: string; https?: boolean; hash?: string; ip?: string; after?: (r: { method: string; path: string; body: string | undefined }) => Promise<void> | void }
 
 /** Load the real scripts on the fake page. Requests go to the real router with `env`; `now()` is the clock of the test. */
 export function openPage(o: PageOpts): Page {
@@ -63,6 +63,7 @@ export function openPage(o: PageOpts): Page {
     if (jar.size) headers.cookie = [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
     requests.push({ method: (init.method ?? "GET").toUpperCase(), path: url, headers: { ...(init.headers ?? {}) }, body: init.body });
     const res = await handle(new Request((https ? "https://t.local" : "http://t.local") + url, { method: init.method ?? "GET", headers, ...(init.body === undefined ? {} : { body: init.body }) }), o.env, o.now());
+    if (o.after) await o.after({ method: (init.method ?? "GET").toUpperCase(), path: url, body: init.body });   // a test can hold an answer back (the server has already done its work)
     const sc = res.headers.get("set-cookie"); const m = sc ? /^(att|attm)=([0-9a-f]*);/.exec(sc) : null; if (m) { if (m[2]) jar.set(m[1]!, m[2]); else jar.delete(m[1]!); }
     return res;
   };
