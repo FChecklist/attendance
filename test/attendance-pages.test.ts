@@ -1,11 +1,12 @@
 // Ported from voter-list test/attendance-pages.test.ts (A9): the organizer page and the voter page, the CSV sheet, and the owner's wording rules for every screen.
 // Assertions are the source's. What changed (TEST-MAP.md says it row by row):
-//   * the "Hindi" group needs the Hindi file: A10.
+//   * the "Hindi" group was left out until the Hindi file existed; it is here since A10 (it also reads the shared scripts, the HTML pages and the pieces of a sentence, which the source test did not).
 //   * the notice line: the source said "By pressing Mark present, ... under the Terms and Conditions" with a link to /terms/. There are no terms in this repo, so the link and the sentence
 //     are gone; the test now says the page has no link to terms, no tick box, no "I agree", and a plain notice line.
 //   * the API groups are built on the harness (the harness stands in for the Voter List); the list picker answers with `source` and `verifySlug` (the source: `kind`, `link`).
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
+import { hasHindi, hi, hindiOf } from "./hindi-helpers";
 import { auditAll, verifyAudit } from "../src/audit";
 import { routeTable } from "../src/router";
 import { enrolVoter, keyOf, makeHarness, newList, waiting } from "./harness";
@@ -105,6 +106,69 @@ describe("attendance pages: the owner's wording rules", () => {
   });
   test("the one allowed exception line is not needed here: the AI line is absent, so nothing needs an allow-list", () => {
     expect(shown().some(({ s }) => /paste in your AI/.test(s))).toBe(false);
+  });
+});
+
+describe("attendance pages: Hindi", () => {
+  // The text of a page that is not a sentence on its own: pieces written next to each other, such as " will be added. " after a number. They are all lower case, so the "shown" rule above (which skips
+  // all-lower-case code words such as class names and paths) does not see them: the ones that read like words are found by this rule, and the one-word piece is pinned by name.
+  const isPiece = (s: string) => /[a-z]{3}/.test(s) && /^[a-z0-9 ,.'()-]+$/.test(s) && /\s\w|\w\.\s*$/.test(s.trim() + " ") && (s.trim().includes(" ") || /\.$/.test(s.trim())) && !/^[/.(]/.test(s.trim()) && !/^(note|tiny|btn|step|dot|row|sum)\b/.test(s.trim());
+  const pieces = () => [...new Set(SCRIPTS.flatMap((f) => literals(read(f)).filter((s) => !isShown(s) && isPiece(s)).map((s) => s.trim())))];
+  /** Words that are never drawn: defaults of ui.js that no Attendance page uses (every confirm names its button; no page makes a toggle), and code words. */
+  const NOT_DRAWN = new Set(["OK", "On", "Off", "en-IN", "UTC", "Change: ", "Open: "]);
+  const isNotice = (s: string) => s.startsWith("Pressing Mark present");
+  const sharedScripts = ["public/assets/ui.js", "public/assets/steps.js"];
+
+  test("every plain sentence has a Hindi key or pattern; the two notice lines have none", () => {
+    const sentences = shown().filter(({ s }) => !isNotice(s) && !s.startsWith("Test mode:") && !/^Row $/.test(s));
+    expect(sentences.length).toBeGreaterThan(60);
+    expect(sentences.filter(({ s }) => !hasHindi(s)).map((x) => x.s)).toEqual([]);
+    expect(hasHindi("Test mode: the code is 123456")).toBe(true);
+    // the notice lines are English on purpose (the owner's rule: no Hindi on a consent or notice line)
+    expect(shown().filter(({ s }) => isNotice(s)).map((x) => x.s).sort()).toEqual(["Pressing Mark present records the entry in the signed log.", "Pressing Mark present records this e-mail ID as present in this session."]);
+    for (const { s } of shown().filter(({ s }) => isNotice(s))) expect(hasHindi(s), s).toBe(false);
+  });
+  test("the scripts every page shares (ui.js, steps.js) and the page files themselves: everything they can draw has a Hindi line, apart from the words no page draws", () => {
+    const lits = sharedScripts.flatMap((f) => literals(read(f)).filter(isShown));
+    expect(lits.length).toBeGreaterThan(10);
+    expect(lits.filter((s) => !NOT_DRAWN.has(s) && !hasHindi(s))).toEqual([]);
+    // the default words are really never drawn: each place that uses one is reached only with the page's own word
+    const ui = read("public/assets/ui.js");
+    expect(ui).toContain('okLabel || "OK"'); expect(read("public/assets/attendance.js")).toContain('"Yes, close it"');
+    expect(SCRIPTS.some((f) => /VL\.toggle|window\.VL\.toggle/.test(read(f)))).toBe(false);
+    // the text of the two HTML pages that a script can translate (not the brand name, not the <title>, and not what is inside <noscript>: it shows only when scripts are off, and then no language file runs)
+    for (const p of PAGES) {
+      const t = textOf(read(p).replace(/<noscript>[\s\S]*?<\/noscript>|<title>[\s\S]*?<\/title>|<a class="brand"[\s\S]*?<\/a>/g, " ")).split(/\s{2,}/).map((x) => x.replace(/&hellip;/g, "…").replace(/\s+/g, " ").trim()).filter((x) => /[A-Za-z]{3}/.test(x));
+      expect(t.length, p).toBeGreaterThan(2);
+      for (const x of t) expect(hasHindi(x), p + ": " + x).toBe(true);
+    }
+  });
+  test("the pieces of a sentence that the pages write next to each other (a number, then ' will be added. ') have Hindi too, and the list of them is pinned", () => {
+    // " present." is the end of "3 of 10 present." (written as one string, which has its own pattern); the three "will be ..." pieces and the one word "or" are text nodes of their own
+    expect(pieces().sort()).toEqual(["present.", "will be added.", "will be left out.", "will be on the list but marked as not allowed to attend."].sort());
+    expect(read("public/assets/attendance.js")).toContain('" or "');
+    for (const s of ["will be added.", "will be left out.", "will be on the list but marked as not allowed to attend.", "or"]) { expect(hasHindi(s), s).toBe(true); expect(hindiOf(s)).toMatch(/[ऀ-ॿ]/); }
+  });
+  test("running texts with a number have a Hindi pattern", () => {
+    for (const s of ["3 of 10 present.", "1 session", "4 sessions", "1 person", "2 people", "1 row", "5 rows", "Row 4: The name is too long (120 characters at most)."]) expect(hasHindi(s), s).toBe(true);
+    expect(hindiOf("3 of 10 present.")).toBe("10 में से 3 उपस्थित।");
+    expect(hindiOf("Row 4: The name is too long (120 characters at most).")).toBe("पंक्ति 4: नाम बहुत लंबा है (अधिकतम 120 अक्षर)।");
+    // a row message the table does not know stays in English after its number, never a raw key
+    expect(hindiOf("Row 4: Something new that nobody wrote Hindi for.")).toBe("पंक्ति 4: Something new that nobody wrote Hindi for.");
+  });
+  test("no Hindi line for the notice, and the Hindi text is not the English text", () => {
+    const notice = /By pressing Mark present|Pressing Mark present|Terms and Conditions|Terms link/i;
+    for (const [k, v] of Object.entries(hi.words) as [string, string][]) { expect(notice.test(k), "key " + k).toBe(false); expect(notice.test(String(v)), "value of " + k).toBe(false); }
+    for (const [re] of hi.patterns) { expect(re.test("By pressing Mark present, this e-mail ID is recorded as present under the Terms and Conditions."), String(re)).toBe(false); expect(re.test("Pressing Mark present records the entry in the signed log."), String(re)).toBe(false); }
+    for (const { s } of shown().filter(({ s }) => !isNotice(s) && !s.startsWith("Test mode:") && Object.prototype.hasOwnProperty.call(hi.words, s.trim()) && !["Excel", "CSV"].includes(s.trim()))) expect(hi.words[s.trim()], s).not.toBe(s.trim());
+  });
+  test("both pages load the Hindi file after the language switch, so the switch finds it", () => {
+    for (const p of PAGES) {
+      const html = read(p); const i18n = html.indexOf('src="/assets/i18n.js"'), lang = html.indexOf('src="/assets/lang/hi.js"'), page = html.search(/src="\/assets\/attend(ance)?\.js"/);
+      expect(i18n, p).toBeGreaterThan(0); expect(lang, p).toBeGreaterThan(i18n); expect(page, p).toBeGreaterThan(lang);
+      expect(html.match(/\/assets\/lang\/hi\.js/g)!.length, p).toBe(1);
+    }
+    expect(existsSync("public/assets/lang/hi.js")).toBe(true);
   });
 });
 

@@ -1,9 +1,14 @@
 {
   "product": "attendance",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "releasedAt": null,
   "releasedAtIST": "not deployed yet",
   "changes": [
+    {
+      "version": "0.15.0",
+      "releasedAt": null,
+      "notes": "Hindi (A10): both pages have a language box with English and Hindi. The Hindi lines the Voter List had are carried over; the lines written for Attendance are listed in docs/HINDI-NEW.md for a native Hindi reader, who has not read them yet. The two notice lines stay in English. Three messages about a file that was sent were reworded so they no longer use a possessive word. Not deployed yet."
+    },
     {
       "version": "0.14.0",
       "releasedAt": null,

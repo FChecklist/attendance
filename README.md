@@ -2,7 +2,7 @@
 
 Townhall Records: attendance product (separate repo).
 
-## AT-2: quorum service (not released; this package is version 0.14.0)
+## AT-2: quorum service (not released; this package is version 0.15.0)
 
 A small, pure TypeScript library that works out whether a meeting or election has **quorum**. It reads an eligibility snapshot (version 1 or 2), the list of people who are present, and the quorum values you give it, and returns the answer **together with its working**, as a canonical record with a hash that can be written in a log.
 
@@ -178,7 +178,7 @@ bun run test
 
 **Who sees what.** Organizer: names and e-mail IDs in full, every action. Co-organizer: view, mark and the sheet, with names and e-mail IDs partly hidden and no name search. Someone who is not on the list's team gets "not found"; a list that was erased is "gone" (410) on the public pages and for every signed-in person who still has a session (someone with no session is told to sign in first, and so is the list's own Organizer, because the erase removes their sign-in). The public pages (`/api/v/<link>/attendance`) show the time, how, state and counts to anyone, and the title and place only to a voter who signed in for that link and may attend; every answer is `no-store` and says `Vary: Cookie`. A voter's own page lists only that voter's rows. The signed audit lines name people only by private codes, never an address, a name or a flat. The attendance sheet (CSV) writes any cell that could start a spreadsheet formula with a leading apostrophe.
 
-Not in this slice (the pages came in A9, below): the Hindi texts, a cached public count, the erase route and the audit export route. `TEST-MAP.md` says what became of every source test.
+Not in this slice (the pages came in A9 and the Hindi texts in A10, below): a cached public count, the erase route and the audit export route. `TEST-MAP.md` says what became of every source test.
 
 ## Upload lists (A8, not deployed)
 
@@ -200,8 +200,16 @@ Two pages in `public/`: **`/attendance/`** for the Organizer and co-organizers a
 - **Every value from outside goes in as text** (never as HTML); every write sends the header `x-att: 1`; the policy lets scripts come from this site and, only when a site key is set, from the free Cloudflare Turnstile box. The exact policy and what was tried are in `CHANGELOG.md` (0.14.0) and `SECURITY.md`.
 - **No terms yet.** The source's pages linked to a Terms page that this repo does not have. The links are gone until the owner writes terms or chooses where to link. There is no tick box and no "I agree" or "accept" button.
 - **Run it on a machine (test mode only, nothing is sent):** `bun run gen:vars` (fresh random local secrets into the ignored `.dev.vars`), then `bun run dev` and open `http://localhost:8787/attendance/`; the code that would be e-mailed shows on the page. To try a Voter List file, add `SNAPSHOT_PUBLIC_KEY=<the list's public key>` to `.dev.vars`. `bun run build:pages` copies `public/` to `dist/` and stops if any file holds secret-looking text. Deploying is manual and not done.
-- **Not here yet:** Hindi (A10), the version tests with the commit map (A11), cached public counts (A12), a screen for inviting co-organizers, the erase screen. Tested on a fake page and with the real router; not yet in a real browser, with real Turnstile or on Cloudflare.
+- **Not here yet:** the version tests with the commit map (A11), cached public counts (A12), a screen for inviting co-organizers, the erase screen. Tested on a fake page and with the real router; not yet in a real browser, with real Turnstile or on Cloudflare.
 
+## Hindi (A10, not deployed)
+
+Both pages have a language box (English, हिन्दी). The choice is each person's own and is kept in that browser only; nothing else changes. The Hindi is `public/assets/lang/hi.js`: each English sentence the pages or the server can show is a key, and a few patterns take a number or a name. A sentence with no Hindi line is shown in English, never as a key. A translated line is put in as text, never as HTML.
+
+- **Where it came from.** 177 words and 10 patterns are carried over word for word from the Voter List's `lang/hi.js` (branch `split-source`): only the lines Attendance can show. 97 lines were written for Attendance (the sign-in and mail messages, the import of a signed file and what it refuses, the team messages, the sheet reader's reasons, the refusal of an upload for "Allowed to attend", the page lines of the file import and the upload label). They are in `docs/HINDI-NEW.md` for a native Hindi reader. **No native Hindi reader has read any line of this file yet**, the carried-over lines included (the Voter List's own file said the same).
+- **No Hindi on a notice line.** "Pressing Mark present records ..." (two lines) stays in English. No Hindi line is about consent, agreeing, accepting, rules or permission; a test scans every key, value and pattern.
+- **What is not translated:** the page title, the brand name, the text inside `<noscript>`, the e-mails the server sends, the sheet and the template files, and the messages of the library files (`src/checkin.ts`, `quorum.ts`, `params.ts`: no route, no screen).
+- **Wording.** Three messages about a file that was sent said "your file" and "yours"; they were reworded. The tests that scan for my / mine / your / yours read a written-out list of 45 files (`test/wording-files.ts`).
 All test addresses are `@example.com` or `@sample.example`. All test parameter values are **test inputs, not law**; the worked examples (Australia-, Singapore-, Ireland-shaped) only show the *shape* of each case.
 
 Licence: see `LICENSE`.

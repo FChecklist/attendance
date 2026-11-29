@@ -1,6 +1,6 @@
 # KNOWLEDGE: attendance (Townhall Records)
 
-Version at the time of writing: 0.14.0 (see version.json and public/version.json; release date blank).
+Version at the time of writing: 0.15.0 (see version.json and public/version.json; release date blank).
 
 ## What it is
 A pure TypeScript library (quorum and check-in), plus, since A4 to A9, its own database schema, a router and two pages (sections below). Nothing here is deployed.
@@ -37,7 +37,7 @@ README.md has the full rules and CHANGELOG.md the history.
 `public/` holds two plain pages: `/attendance/` (`assets/attendance.js`, staff) and `/attend/<link>` (`assets/attend.js`, voters), with `ui.js` (the helpers, `VL.el` makes every value a text node and `VL.api` sends `x-att: 1`), `steps.js`, `i18n.js`, `app.css`, `_headers` (the policy), `_redirects`, `_routes.json` and `version.json` (the release notes, served at `/version.json`). `functions/api/[[path]].ts` is the Pages entry, `dev.ts` the local test-mode server, `scripts/build-pages.ts` the copy to `dist/`. A list from an uploaded sheet is always labelled "Uploaded by the Organizer, not verified by a Voter List" (the server's `source` field decides, `listSource` on `/attend/me`). The "Make the list" button stays off until the preview of the same input has passed. There is no Terms page, so no link to one. Tests: `test/page-dom.ts` runs the REAL scripts on a fake document (setting `innerHTML` throws) with the real router behind `fetch`; `test/page-run.ts` is the older fake page of the ported tests. Search an audit line through `test/audit-text.ts` (`entryText`), never the whole signed line (its signature is random text).
 
 ## Open
-- Routes exist for sign-in, the team, the snapshot import (A6), sessions, marks, the sheet and the public counts (A7), and the template and the sheet upload (A8) (`src/router.ts`); the two pages (A9); no Hindi, no cached public count, no erase route and no audit export route yet (A10 to A12), and no screen for inviting co-organizers.
+- Routes exist for sign-in, the team, the snapshot import (A6), sessions, marks, the sheet and the public counts (A7), and the template and the sheet upload (A8) (`src/router.ts`); the two pages (A9); Hindi (A10; not read by a native Hindi reader yet, see docs/HINDI-NEW.md); no cached public count, no erase route and no audit export route yet (A11 to A12), and no screen for inviting co-organizers.
 - The library is a research tool, not legal advice; check the values you pass against your own rules (README).
 
 ## Test
