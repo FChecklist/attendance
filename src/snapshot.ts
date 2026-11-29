@@ -156,6 +156,8 @@ export interface ImportPerson {
 }
 export interface ImportSnapshotV3 {
   version: 3; asOf: string; listId: string; fingerprint: string; frozenFingerprint: string; frozenCutoffAt: number;
+  /** When Voter List issued the file (ms, signed). Used only to refuse a stale or future-dated file on the FIRST import of a list (src/intake.ts). */
+  issuedAt: number;
   /** The e-mail ID the file was issued to, in the one normal form (`addressOf`). */
   issuedTo: string;
   list: { name: string; country: string; tzOffsetMin: number };
@@ -240,5 +242,5 @@ export function readSnapshotV3(doc: unknown): { ok: true; snapshot: ImportSnapsh
   if (c.people !== people.length || c.canVote !== canVote || c.canAttend !== canAttend || c.inArrears !== inArrears) return no("has counts that do not match the people in it");
   const sg = doc.signature;
   if (!isObj(sg) || exact(sg, ["algorithm", "publicKey", "sig"])) return no("has a signature entry we cannot read");
-  return { ok: true, snapshot: { version: 3, asOf: doc.asOf, listId: doc.listId, fingerprint: doc.snapshotFingerprint, frozenFingerprint: fl.fingerprint as string, frozenCutoffAt: fl.cutoffAt as number, issuedTo, list: { name: listName, country, tzOffsetMin: li.tzOffsetMin }, people } };
+  return { ok: true, snapshot: { version: 3, asOf: doc.asOf, listId: doc.listId, fingerprint: doc.snapshotFingerprint, frozenFingerprint: fl.fingerprint as string, frozenCutoffAt: fl.cutoffAt as number, issuedAt: doc.issuedAt as number, issuedTo, list: { name: listName, country, tzOffsetMin: li.tzOffsetMin }, people } };
 }

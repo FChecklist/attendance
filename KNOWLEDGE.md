@@ -1,6 +1,6 @@
 # KNOWLEDGE: attendance (Townhall Records)
 
-Version at the time of writing: 0.10.0 (see version.json; release date blank).
+Version at the time of writing: 0.11.0 (see version.json; release date blank).
 
 ## What it is
 A pure TypeScript library (quorum and check-in), with no route or screen, plus the database schema of A4 that nothing calls yet. Nothing here is deployed.
@@ -24,8 +24,11 @@ README.md has the full rules and CHANGELOG.md the history.
 ## Schema (A4)
 `migrations/0001_core.sql`, `0002_memberships.sql`, `MIGRATION-MAP.md`. Own database: no table, key or cookie is shared with voter-list. Marks, people, snapshots, sessions, lists and the audit trail are WITHOUT ROWID tables (so no `rowid`/`_rowid_`/`oid` can be named in an INSERT OR REPLACE or an UPDATE) and each has a `trg_*_no_replace` trigger on every declared unique constraint (because `recursive_triggers` is OFF); marks, people, snapshots and sessions are append-only. **A5: because that trigger aborts, `INSERT OR IGNORE` and `ON CONFLICT DO NOTHING` on these tables ERROR ("UNIQUE constraint failed") instead of doing nothing; check first, or catch it.** Every address column (`users.email`, `sessions.email`, `otp_codes.email`, `mail_outbox.to_addr`, `memberships.email`, `att_people.email_id`) is CHECKed to have no ASCII upper case and no space, tab or line break at either end; **limit: non-ASCII letters are not checked (SQLite folds ASCII only), so A6 must lower-case with Unicode rules and NFC before writing, or the erase can miss `ÉLISE@` against `élise@`**. A8 must set `closed_at` in the same UPDATE that closes a session; they can be deleted only after `att_lists.erased_at` is set (the Organizer erase, `src/erase.ts`); an erased list takes no new row and no update onto it on every table with a `list_id` except `audit_entries` (no address there); a late mail with `list_id` NULL cannot be guarded by the database. The audit trail is never deleted and holds only private codes, counts and ids (the table refuses an '@'). `src/db.ts`, `src/db-sqlite.ts`, `src/audit.ts` are copies, not vendored (no entry in VENDOR.lock). A5 fills `att_lists`, `att_snapshots`, `att_people` and an organizer `memberships` row from a verified snapshot (`src/intake.ts`); the upload path is A8.
 
+## Sign-in and roles (A6)
+`src/router.ts` is the one router (`handle(request, env, now)`); `src/auth.ts` (codes, sessions, rate limits), `src/mail.ts` (outbox and the only place that calls a mail provider), `src/mode.ts` (the only reader of `TEST_MODE`), `src/team.ts` (co-organizers). Cookies: `att` (staff) and `attm` (member). A write needs the header `x-att: 1` (Voter List's `x-vl` is not accepted) and the same Origin host. Every address goes through `addressOf` before it is compared, hashed, stored or mailed; the code goes to that form only. Staff sign-in is for known people only (a user, an active member, the `PERMANENT_HOST_EMAIL` seat, `ORGANIZERS`, or anyone when `OPEN_SIGNUP` / test mode opens signup); a voter gets a code only if the address is on that list; everyone gets the same answer. TEST_MODE counts only on http with no mail or Turnstile secret set. Sending is off unless a provider secret AND `MAIL_FROM` are set. First import of a list refuses a file issued more than 7 days ago or more than 5 minutes ahead of the server clock (`MAX_FIRST_IMPORT_AGE_MS`, `CLOCK_ALLOWANCE_MS` in `src/intake.ts`): after a hand-over in Voter List the former Organizer's old file cannot claim a list nobody holds here yet. There is still no hand-over in Attendance.
+
 ## Open
-- No route or screen (README and CHANGELOG).
+- Routes exist for sign-in, the team and the snapshot import (A6, `src/router.ts`); no session or mark route and no screen yet (A7 to A9).
 - The library is a research tool, not legal advice; check the values you pass against your own rules (README).
 
 ## Test

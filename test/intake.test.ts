@@ -44,7 +44,8 @@ async function setup() {
   env.SNAPSHOT_PUBLIC_KEY = k.pub;
   return { env, raw, k };
 }
-const NOW = T0 + 1000;
+const ISSUED = 1797314400000;          // issuedAt of bodyV3 (2026-12-15 06:00 UTC)
+const NOW = ISSUED + 3_600_000;       // an hour after the file was issued (N1: a first import must be recent)
 const doImport = (env: Awaited<ReturnType<typeof setup>>["env"], doc: unknown, who: string | null = ORG, now = NOW) => importSnapshot(env, { doc, signedInEmail: who, now });
 const TABLES = ["att_lists", "att_snapshots", "att_people", "att_sessions", "att_marks", "memberships", "audit_entries", "users", "sessions", "otp_codes", "mail_outbox"];
 const counted = (raw: Parameters<typeof rows>[0]) => TABLES.map((t) => (one<{ n: number }>(raw, `SELECT count(*) n FROM ${t}`)!).n);
@@ -357,9 +358,68 @@ describe("intake: the same file, newer, older, another person, erased", () => {
     const olderFreeze = await signDoc(bodyV3({ issuedAt: 1 }), k);      // earlier cutoffAt
     const olderDate = await signDoc(bodyV3({ asOf: "2026-12-20", issuedAt: 2, frozenList: { id: "p2", seq: 2, fingerprint: "2".repeat(64), cutoffAt: 1797000000000, auditSeq: 9 } }), k);   // same freeze, earlier asOf
     const before = counted(raw);
-    for (const d of [olderFreeze, olderDate]) { const r = await doImport(env, d); expect(r.status).toBe(409); expect(r.body.error?.code).toBe("older"); }
+    const r1 = await doImport(env, olderFreeze); expect(r1.status).toBe(409); expect(r1.body.error?.code).toBe("older");
+    const r2 = await doImport(env, olderDate); expect(r2.status).toBe(409); expect(r2.body.error?.code).toBe("same_freeze");   // N2: the same freeze is the same freeze, whatever the date
     expect(counted(raw)).toEqual(before);
     expect(one<any>(raw, "SELECT max(seq) m FROM att_snapshots")!.m).toBe(1);
+  });
+  test("N2: the same freeze with a LATER asOf is refused as same_freeze; nine dates never give nine copies; a far-future asOf cannot block a real new freeze", async () => {
+    const { env, raw, k } = await setup();
+    await doImport(env, await signDoc(bodyV3(), k));
+    const before = counted(raw);
+    for (const asOf of ["2026-12-16", "2026-12-20", "2027-01-01", "2027-06-30", "9999-12-31"]) {
+      const r = await doImport(env, await signDoc(bodyV3({ asOf }), k));
+      expect(r.status, asOf).toBe(409); expect(r.body.error?.code, asOf).toBe("same_freeze");
+    }
+    expect(counted(raw)).toEqual(before);
+    expect(one<any>(raw, "SELECT count(*) n FROM att_snapshots")!.n).toBe(1);
+    // a genuinely new freeze (later cutoff, other freeze fingerprint) still lands, whatever date the refused files carried
+    const fresh = await doImport(env, await signDoc(bodyV3({ asOf: "2026-12-20", frozenList: { id: "p9", seq: 2, fingerprint: "9".repeat(64), cutoffAt: 1796104800000 + 86_400_000, auditSeq: 60 } }), k));
+    expect(fresh.status).toBe(200); expect(fresh.body.seq).toBe(2);
+  });
+  test("N1: the FIRST import of a list refuses a file issued more than 7 days ago or later than the clock allowance; later imports of a held list are not held to it", async () => {
+    const DAY = 86_400_000;
+    for (const [issuedAt, now, code] of [
+      [ISSUED, ISSUED + 7 * DAY + 1, "too_old"], [ISSUED, ISSUED + 30 * DAY, "too_old"], [1, ISSUED, "too_old"],
+      [ISSUED, ISSUED - 5 * 60_000 - 1, "from_the_future"], [ISSUED, ISSUED - 3 * DAY, "from_the_future"],
+    ] as const) {
+      const { env, raw, k } = await setup();
+      const r = await doImport(env, await signDoc(bodyV3({ issuedAt }), k), ORG, now);
+      expect(r.status, code + " " + (now - issuedAt)).toBe(422); expect(r.body.error?.code).toBe(code);
+      expect(counted(raw)).toEqual(EMPTY);
+    }
+    for (const now of [ISSUED + 7 * DAY, ISSUED + 1, ISSUED, ISSUED - 5 * 60_000]) {   // the edges are inside
+      const { env, k } = await setup();
+      expect((await doImport(env, await signDoc(bodyV3(), k), ORG, now)).status, String(now - ISSUED)).toBe(201);
+    }
+    // the list is held now: a newer file with an old issuedAt is judged by freeze and date only
+    const { env, k } = await setup();
+    expect((await doImport(env, await signDoc(bodyV3(), k), ORG, NOW)).status).toBe(201);
+    const later = await signDoc(bodyV3({ asOf: "2027-01-10", issuedAt: ISSUED + 1, frozenList: { id: "p2", seq: 2, fingerprint: "2".repeat(64), cutoffAt: 1797000000000, auditSeq: 9 } }), k);
+    expect((await doImport(env, later, ORG, ISSUED + 90 * DAY)).status).toBe(200);
+  });
+  test("N1: a former Organizer's stale file cannot claim a list nobody holds here yet; the current Organizer's fresh file can", async () => {
+    const DAY = 86_400_000, { env, k } = await setup();
+    const stale = await signDoc(bodyV3({ issuedAt: ISSUED - 10 * DAY }), k);                          // issued to ORG before a hand-over in Voter List
+    const fresh = await signDoc(bodyV3({ issuedTo: "newhost@sample.example", issuedAt: ISSUED }), k);   // issued to the person who holds the list now
+    expect((await doImport(env, stale, ORG, ISSUED)).body.error?.code).toBe("too_old");
+    expect((await doImport(env, fresh, "newhost@sample.example", ISSUED)).status).toBe(201);
+    expect((await doImport(env, stale, ORG, ISSUED)).status).toBe(403);
+  });
+  test("N3: imports that keep colliding end in 503 busy with a plain message; the raw database wording never reaches the answer; a lighter collision still succeeds", async () => {
+    const { env, raw, k } = await setup();
+    const real = env.DB.batch.bind(env.DB);
+    let fail = 0;
+    env.DB.batch = async (xs) => { if (fail > 0) { fail--; throw new Error("UNIQUE constraint failed: att_snapshots.list_id, att_snapshots.seq"); } return real(xs); };
+    fail = 1000;
+    const r = await doImport(env, await signDoc(bodyV3(), k));
+    expect(r.status).toBe(503); expect(r.body.error?.code).toBe("busy");
+    expect(JSON.stringify(r.body)).not.toMatch(/UNIQUE|att_|constraint|SQL/i);
+    expect(counted(raw)).toEqual(EMPTY);
+    fail = 5;    // four or more collisions in a row (the old limit was two re-reads) still end well
+    const ok = await doImport(env, await signDoc(bodyV3(), k));
+    expect(ok.status).toBe(201);
+    env.DB.batch = real;
   });
   test("the same freeze and date under a new fingerprint (a re-issue) is refused, nothing changes", async () => {
     const { env, raw, k } = await setup();
