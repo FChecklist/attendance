@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "attendance-public-counts-v1",
+  "title": "Attendance public counts view",
+  "description": "GET /api/v/<link>/attendance/<session> (one session) and GET /api/v/<link>/attendance (a list of sessions). For a stranger and for any request without a signed-in voter of this list, title and place are NOT present. A voter of this list, signed in for this link, also gets title and place; that answer is never cached.",
+  "oneOf": [
+    { "type": "object", "additionalProperties": false, "required": ["list", "session"], "properties": { "list": { "type": "string" }, "session": { "$ref": "#/$defs/session" } } },
+    { "type": "object", "additionalProperties": false, "required": ["list", "sessions"], "properties": { "list": { "type": "string" }, "sessions": { "type": "array", "items": { "$ref": "#/$defs/session" } } } }
+  ],
+  "$defs": {
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "startsAt", "mode", "modeText", "status", "closedAt", "counts"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^att_[0-9a-f]{18}$" },
+        "title": { "type": "string" },
+        "place": { "type": "string" },
+        "startsAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$" },
+        "mode": { "enum": ["in_person", "online", "offline"] },
+        "modeText": { "type": "string" },
+        "status": { "enum": ["open", "closed"] },
+        "closedAt": { "type": ["integer", "null"], "minimum": 0 },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eligible", "present"],
+          "properties": { "eligible": { "type": "integer", "minimum": 0 }, "present": { "type": "integer", "minimum": 0 } }
+        }
+      }
+    }
+  }
+}

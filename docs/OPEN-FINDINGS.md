@@ -1,4 +1,4 @@
-# OPEN-FINDINGS: everything that is still open, in one list (version 0.16.0)
+# OPEN-FINDINGS: everything that is still open, in one list (version 0.16.0; A12 changes the first table: see the note below it)
 
 Built in slice A11 from the written audit reports of every slice (A1 to A10, with all their later rounds, and the older AT-2 and AT-3 audits), from the "Not done" lines of `CHANGELOG.md`, `README.md` and `KNOWLEDGE.md`, and from `ASSUMPTIONS.md`. The audit reports themselves are not in this repo; each line below names the audit and the finding it came from (for example "A9 r2 N1" is round 2 of the A9 audit, note 1) and says why it is judged open. **All audits ended in PASS, and no blocker is open in any of them.** Everything below is a non-blocking finding, something an auditor could not verify, or a thing nobody has built yet. Nothing is hidden: if a line is not here, it was either fixed (and the later round or the code shows it) or it was not found.
 
@@ -8,7 +8,7 @@ How this list was made: the last audit round of each slice decides what is still
 
 | Item | Where it is said | Slice or owner |
 |---|---|---|
-| Cached public counts, the signed counts file for Meetings, Elections and Results, and the "is this person present" address | README, KNOWLEDGE, CHANGELOG 0.12.0 to 0.15.0, PLAN-AT1 D7 | A12 |
+| ~~Cached public counts, the signed counts file and the present address~~ built in A12 (0.17.0); what A12 did not do is in docs/OUTBOUND.md section 6 | | done |
 | The Voter List side of the plan (V1 snapshot version 3 is assumed to exist; V2 switching its readers; V3 removing its Attendance code) | PLAN-AT1 section 5 | not in this repo |
 | An erase route and screen, and a retention job (the erase code `src/erase.ts` exists and is tested) | KNOWLEDGE "Open", ASSUMPTIONS D6 | no slice named |
 | An audit export route and audit pages | KNOWLEDGE "Open", CHANGELOG 0.12.0 | no slice named |
@@ -126,3 +126,10 @@ Each of these was said by one or more audits; none has been done.
 - README and KNOWLEDGE used a possessive word about the library's caller (nine lines); reworded.
 - Some factual sentences in README, SECURITY, KNOWLEDGE and MIGRATION-MAP were false or stale; each was corrected (CHANGELOG 0.16.0 lists them).
 - Three tests used wall-clock time or a fixed wrong sign-in code and could fail by chance; changed (CHANGELOG 0.16.0).
+
+## A12 (0.17.0), open
+- A key rotation plan for the signing key that signs the counts file (it also signs the audit chain); readers pin one key.
+- Small counts are exact for anyone with the voter link (as in the source); nothing hides "1 of 1".
+- The public counts and the file have no per-place limit; the present route has one. Not run on real Cloudflare (cache and `Vary` behaviour there is not observed).
+- V2 (switching Meetings, Elections and Results) is not done; the Voter List side was not re-read.
+- A shared `SERVICE_KEY` for all callers; no rotation or per-caller key.

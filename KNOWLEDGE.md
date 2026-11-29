@@ -1,6 +1,6 @@
 # KNOWLEDGE: attendance (Townhall Records)
 
-Version at the time of writing: 0.16.0 (see version.json and public/version.json; release date blank).
+Version at the time of writing: 0.17.0 (see version.json and public/version.json; release date blank).
 
 ## What it is
 A pure TypeScript library (quorum and check-in), plus, since A4 to A9, its own database schema, a router and two pages (sections below). Nothing here is deployed.
@@ -38,11 +38,11 @@ README.md has the full rules and CHANGELOG.md the history.
 
 ## Versions, commits and the old Voter List hashes (A11)
 - `package.json`, `version.json`, `public/version.json`, the newest CHANGELOG heading, README and the line "Version at the time of writing" above all name one version, and a test says so (`test/version.test.ts`). A version never goes backwards. This repo has its own numbering: PLAN-AT1 named 0.4.0 for A11, but the repo was at 0.15.0, so A11 is 0.16.0. The release date is blank until the owner deploys.
-- The `commit` field of an entry of `public/version.json` is the commit the release was built on: the parent of the commit that bumps the version (the commit that first sets that version in `package.json`). A release cannot name its own commit. The top-level `commit` is the newest entry's, and no two entries name the same commit. Today: 0.12.0 `b616e395`, 0.13.0 `53065985`, 0.14.0 `bbfbda51`, 0.15.0 `5f926d0c`, 0.16.0 `06e9f696`. The tests read the git history, so they need all of it (CI uses `fetch-depth: 0`); a shallow clone makes them fail, not skip.
+- The `commit` field of an entry of `public/version.json` is the commit the release was built on: the parent of the commit that bumps the version (the commit that first sets that version in `package.json`). A release cannot name its own commit. The top-level `commit` is the newest entry's, and no two entries name the same commit. Today: 0.12.0 `b616e395`, 0.13.0 `53065985`, 0.14.0 `bbfbda51`, 0.15.0 `5f926d0c`, 0.16.0 `06e9f696`, 0.17.0 `81c955c9`. The tests read the git history, so they need all of it (CI uses `fetch-depth: 0`); a shallow clone makes them fail, not skip.
 - The Voter List history of the Attendance paths was merged in by A1 with new hashes. Commit messages and old tests still name the old hashes; `MIGRATION-MAP.md` section 7 maps each one to the commit that exists here, or to its nearest kept ancestor, and says where there is none. A new mention of an old hash with no row there fails `test/version.test.ts`.
 
 ## Open
-- Routes exist for sign-in, the team, the snapshot import (A6), sessions, marks, the sheet and the public counts (A7), and the template and the sheet upload (A8) (`src/router.ts`); the two pages (A9); Hindi (A10; not read by a native Hindi reader yet, see docs/HINDI-NEW.md); no cached public count (A12), no erase route, no audit export route and no screen for inviting co-organizers (no slice named). Everything still open is in one list: `docs/OPEN-FINDINGS.md`.
+- Routes exist for sign-in, the team, the snapshot import (A6), sessions, marks, the sheet and the public counts (A7), and the template and the sheet upload (A8) (`src/router.ts`); the two pages (A9); Hindi (A10; not read by a native Hindi reader yet, see docs/HINDI-NEW.md); the outbound contract (the signed counts file, the public key, the cached public counts and the keyed present address) is A12, see docs/OUTBOUND.md; no erase route, no audit export route and no screen for inviting co-organizers (no slice named). Everything still open is in one list: `docs/OPEN-FINDINGS.md`.
 - The library is a research tool, not legal advice; check the values you pass against the rules that apply to the caller (README).
 
 ## Test

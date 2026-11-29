@@ -18,6 +18,8 @@ export interface Env {
   PEPPER: string;
   /** The Voter List public key (base64url, from its GET /api/public-key), PINNED here. A snapshot is accepted only if signed by exactly this key (src/snapshot.ts). Unset = every snapshot is refused. One key only: a rotation plan is decision D5. */
   SNAPSHOT_PUBLIC_KEY?: string;
+  /** A12: the key a trusted product (Elections) sends to ask "is this person present" (POST /api/service/present). At least 32 characters, generated, never typed. Unset or shorter = that route does not exist (404). Never the signing key or the pepper. */
+  SERVICE_KEY?: string;
   /** "1" only on a developer machine: relaxes Secure cookies and never sends real mail. */
   TEST_MODE?: string;
   /** The older mail route (Resend). Used only when the Cloudflare Email Service secrets below are not set. */

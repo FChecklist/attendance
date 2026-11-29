@@ -1,10 +1,16 @@
 {
   "product": "attendance",
-  "version": "0.16.0",
-  "commit": "06e9f696",
+  "version": "0.17.0",
+  "commit": "81c955c9",
   "releasedAt": null,
   "releasedAtIST": "not deployed yet",
   "changes": [
+    {
+      "version": "0.17.0",
+      "releasedAt": null,
+      "commit": "81c955c9",
+      "notes": "The outbound contract (A12): other products read attendance counts from a signed counts file (signed with this product's own key; the file holds no key and a reader checks it with a key it pinned), a public key address, and the public counts view with its cache rule restored (cached 30 seconds only for a request with no cookie). One keyed yes or no address, 'is this person present', exists for Elections only; it does not exist until a service key is set. No names, addresses or flats in any of it. docs/OUTBOUND.md says what each product reads and what V2 must change. Nothing is mailed. Not deployed yet."
+    },
     {
       "version": "0.16.0",
       "releasedAt": null,

@@ -11,8 +11,8 @@ export const LIBRARY_FILES: readonly string[] = ["src/checkin.ts", "src/params.t
 /** Every other file under src/ (the vendored copies included): these build the texts the pages show. */
 export const SCANNED_SRC: readonly string[] = [
   "src/attendance.ts", "src/audit.ts", "src/auth.ts", "src/canonical.ts", "src/db-sqlite.ts", "src/db.ts", "src/erase.ts", "src/error-messages.ts", "src/errors.ts", "src/index.ts", "src/intake.ts",
-  "src/mail.ts", "src/mode.ts", "src/person.ts", "src/roster.ts", "src/router.ts", "src/snapshot.ts", "src/team.ts", "src/template.ts", "src/time.ts", "src/types.ts",
-  "src/vendor/canonical.ts", "src/vendor/crypto.ts", "src/vendor/csv.ts", "src/vendor/importer.ts", "src/vendor/log.ts", "src/vendor/masking.ts", "src/vendor/model.ts", "src/vendor/text.ts", "src/vendor/xlsx.ts", "src/vendor/zip.ts",
+  "src/mail.ts", "src/mode.ts", "src/outbound.ts", "src/person.ts", "src/roster.ts", "src/router.ts", "src/snapshot.ts", "src/team.ts", "src/template.ts", "src/time.ts", "src/types.ts",
+  "src/vendor/canonical.ts", "src/vendor/crypto.ts", "src/vendor/csv.ts", "src/vendor/importer.ts", "src/vendor/log.ts", "src/vendor/masking.ts", "src/vendor/model.ts", "src/vendor/text.ts", "src/vendor/xlsx.ts", "src/vendor/zip.ts", "src/verify-counts.ts",
 ];
 export const SCANNED_OTHER_TS: readonly string[] = ["functions/api/[[path]].ts", "dev.ts", "scripts/build-pages.ts", "scripts/check-emails.ts", "scripts/check-no-cross-imports.ts", "scripts/check-vendor.ts", "scripts/gen-dev-vars.ts", "scripts/lib.ts", "scripts/write-vendor-lock.ts"];
 /** The scripts of the pages (the Hindi file is not here: its keys are English text, scanned by its own test). */

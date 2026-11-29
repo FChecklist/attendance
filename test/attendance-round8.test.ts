@@ -1,14 +1,14 @@
-// Ported from voter-list test/attendance-round8.test.ts (A7, A8): blocks 1 and 2.
+// Ported from voter-list test/attendance-round8.test.ts (A7, A8, A12): blocks 1, 2 and 3.
 //   1 the public session list shows no title or place for any kind of list     (a Voter List here (A7) and a list made from an uploaded sheet (A8))
 //   2 an e-mail ID is one person however it is typed
-// Block 3 (cache rules) is A12 (this router answers every request no-store) and block 4 (version and commits) is rewritten by A11. See TEST-MAP.md.
+// Block 4 (version and commits) is rewritten by A11. See TEST-MAP.md.
 // Block 2 changed in one way that is a decision, not an accident: ONE address normal form (`addressOf`, src/person.ts) is used everywhere. White space and capitals are tidied, as before; a typed
 // "mailto:" or a trailing comma is NOT turned into an address (the source's cleanEmail did): it is refused, so it is no person at all. The sign-in already refuses such text (A6).
 // The vendored sheet reader still mends those in an UPLOADED sheet (it is the Voter List's reader), and the upload then keeps only what `addressOf` accepts: see the last test of block 2.
 import { describe, expect, test } from "bun:test";
 import { pseudonym } from "../src/audit";
 import * as attendance from "../src/attendance";
-import { enrolVoter, keyOf, makeHarness, newList, SEED, waiting, type Harness } from "./harness";
+import { enrolVoter, keyOf, makeHarness, newList, SEED, waiting, type Harness, type Jar } from "./harness";
 
 const START = Date.UTC(2026, 11, 5, 12, 30); // 2026-12-05T18:00 in India
 const SELF_MARK_TIME = START - 10 * 60_000;
@@ -178,5 +178,39 @@ describe("2. an e-mail ID is one person however it is typed", () => {
     const list = (await attendance.getList(h.env, up.json.list.id))!;
     for (const typed of ["fatima+tag@sample.example", "  Fatima+Tag@Sample.Example ", "FATIMA+TAG@SAMPLE.EXAMPLE"]) expect((await attendance.myRows(h.env, list, typed)).rows.map((r) => r.unit).sort(), typed).toEqual(["F-6", "G-7"]);
     expect((await attendance.myRows(h.env, list, "fatima@sample.example")).rows).toEqual([]);   // a +tag is part of the e-mail ID
+  });
+});
+
+// ------------------------------------------------------------------------------------------------------------------ 3
+describe("3. the public session list is cached only for a request with no cookie", () => {
+  const cacheOf = (r: { headers: Headers }) => String(r.headers.get("cache-control"));
+  const lists = async (h: Harness) => [{ kind: "Voter List", ...(await voterList(h)) }, { kind: "list made from a sheet", ...(await sheetList(h)) }];
+
+  test("a request with no cookie at all may be cached for 30 seconds, and the answer varies by cookie", async () => {
+    const h = await makeHarness();
+    for (const l of await lists(h)) for (const url of publicUrls(l.slug, l.aid)) {
+      const r = await h.call("GET", url); expect(r.status, l.kind + " " + url).toBe(200);
+      expect(cacheOf(r), l.kind + " " + url).toBe("public, max-age=30"); expect(String(r.headers.get("vary")).toLowerCase()).toContain("cookie");
+    }
+  });
+
+  test("a request that carries any cookie is answered private, no-store (an unrelated cookie, an old or wrong code cookie, a staff cookie, a voter who is not on the list)", async () => {
+    const h = await makeHarness();
+    for (const l of await lists(h)) {
+      const stranger = await h.member(l.slug, "stranger@sample.example").catch(() => ({}) as Jar);
+      const askers: [string, Jar, Record<string, string>][] = [["an unrelated cookie", {}, { cookie: "theme=dark" }], ["a wrong code cookie", { attm: "00ff" }, {}], ["a staff cookie", l.jar, {}], ["a voter not on the list", stranger, {}]];
+      for (const [who, jar, headers] of askers) for (const url of publicUrls(l.slug, l.aid)) {
+        if (who === "a voter not on the list" && !Object.keys(jar).length) continue;   // changed (A6): a stranger cannot sign in at all, so there is no such cookie to send
+        const r = await h.call("GET", url, undefined, jar, headers); expect(r.status, `${l.kind} ${who} ${url}`).toBe(200);
+        expect(cacheOf(r), `${l.kind} ${who} ${url}`).toBe("private, no-store"); expect(String(r.headers.get("vary")).toLowerCase()).toContain("cookie");
+      }
+    }
+  });
+
+  test("a voter on the list, signed in, is answered private, no-store as before, and the cookie-less answer after it is still the public one", async () => {
+    const h = await makeHarness(); const s = await voterList(h);
+    const asha = await h.member(s.slug, "asha@sample.example");
+    expect(cacheOf(await h.call("GET", `/api/v/${s.slug}/attendance`, undefined, asha))).toBe("private, no-store");
+    expect(cacheOf(await h.call("GET", `/api/v/${s.slug}/attendance`))).toBe("public, max-age=30");
   });
 });

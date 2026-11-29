@@ -135,13 +135,15 @@ describe("2. security headers and the Content-Security-Policy", () => {
     const doc = await signDoc(bodyV3({ issuedTo: ORG, issuedAt: h.clock.now }), h.k); const made = await h.call("POST", "/api/attendance/lists/from-snapshot", doc, jar);
     const sid = made.json.listId as string; const slug = made.json.verifySlug as string;
     const ses = await h.call("POST", `/api/lists/${sid}/attendance/sessions`, { title: "Meeting", startsAt: "2026-12-15T12:30", mode: "offline" }, jar);
+    const pub = h.call("GET", `/api/v/${slug}/attendance`);   // A12: the public counts of a request with no cookie may be cached for 30 seconds (src/outbound.ts); every other answer is no-store
     const tries = [
-      h.call("GET", "/api/config"), h.call("GET", "/api/health"), h.call("GET", "/api/nothing-here"), h.call("GET", `/api/v/${slug}/attendance`), h.call("GET", "/api/attendance/lists"),
+      h.call("GET", "/api/config"), h.call("GET", "/api/health"), h.call("GET", "/api/nothing-here"), pub, h.call("GET", "/api/attendance/lists"),
       h.call("POST", "/api/auth/start", { email: "x" }, undefined, { "x-att": "0" }), h.call("GET", "/api/attendance/template.csv"), h.call("GET", "/api/attendance/template.xlsx"),
       h.call("GET", `/api/lists/${sid}/attendance/sessions/${ses.json.session.id}/sheet.csv`, undefined, jar), h.call("GET", "/api/v/0000000000000000/attendance"),
     ];
+    const pubR = await pub;
     for (const r of await Promise.all(tries)) {
-      expect(r.headers.get("x-content-type-options")).toBe("nosniff"); expect(r.headers.get("cache-control")).toBe("no-store"); expect(r.headers.get("x-frame-options")).toBe("DENY"); expect(r.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(r.headers.get("x-content-type-options")).toBe("nosniff"); expect(r.headers.get("cache-control")).toBe(r === pubR ? "public, max-age=30" : "no-store"); expect(r.headers.get("x-frame-options")).toBe("DENY"); expect(r.headers.get("referrer-policy")).toBe("no-referrer");
     }
     const csv = await h.call("GET", `/api/lists/${sid}/attendance/sessions/${ses.json.session.id}/sheet.csv`, undefined, jar);
     expect(csv.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'"); expect(csv.headers.get("content-disposition")).toContain("attachment");

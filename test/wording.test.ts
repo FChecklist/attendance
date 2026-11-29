@@ -88,7 +88,7 @@ describe("wording: neutral, short, imperative", () => {
     expect([...PAGES_HTML].sort()).toEqual(held("public", /\.html$/).sort());
     expect([...PAGES_JSON].sort()).toEqual(held("public", /\.json$/).filter((f) => f !== "public/_routes.json").sort());
     // and the counts are pinned too, so a list that shrinks on purpose has to change this line as well
-    expect([SCANNED_SRC.length, SCANNED_OTHER_TS.length, SCANNED_PAGE_JS.length, LIBRARY_FILES.length, files.length]).toEqual([31, 9, 5, 3, 45]);
+    expect([SCANNED_SRC.length, SCANNED_OTHER_TS.length, SCANNED_PAGE_JS.length, LIBRARY_FILES.length, files.length]).toEqual([33, 9, 5, 3, 47]);
     expect(files.some((f) => /node_modules/.test(f))).toBe(false);
     expect(files).toContain("public/assets/steps.js"); expect(files).toContain("src/vendor/xlsx.ts"); expect(files).toContain("src/intake.ts");
     expect(files).not.toContain(HINDI_FILE);

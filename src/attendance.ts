@@ -289,3 +289,23 @@ export async function publicSession(env: Env, list: ListRow, id: string, viewer:
   const personal = await onTheList(env, list.id, viewer);
   return { body: { list: list.name, session: viewSession(s, list.tz_offset_min, await counts(env, s), personal) }, personal };
 }
+
+/**
+ * A12: what the signed counts file says about one session (src/outbound.ts). No title, no place, no name, no flat, no address: the public view without the text of a signed-in voter.
+ * The same numbers as `publicSession`, from the same `counts`, plus the start as a moment (`startsAtMs`).
+ */
+export async function sessionFacts(env: Env, list: ListRow, id: string) {
+  notErased(list);
+  const s = await sessionOf(env, list.id, id);
+  return { id: s.id, startsAt: msToLocal(s.starts_at, list.tz_offset_min), startsAtMs: s.starts_at, mode: s.mode, status: s.status, closedAt: s.closed_at, counts: await counts(env, s) };
+}
+
+/** A12: has this person (found by flat and e-mail ID, on the session's own snapshot) a mark in this session? One query, the same for a person who is not on the list and a person with no mark. Null session = no such session in this list. */
+export async function presentInSession(env: Env, list: ListRow, sessionId: string, unitKey: string, emailId: string): Promise<boolean | null> {
+  notErased(list);
+  const s = await env.DB.prepare("SELECT id FROM att_sessions WHERE list_id = ? AND id = ?").bind(list.id, sessionId).first<{ id: string }>();
+  if (!s) return null;
+  return !!(await env.DB.prepare(
+    "SELECT 1 AS x FROM att_marks m JOIN att_people p ON p.snapshot_id = m.snapshot_id AND p.person_key = m.person_key WHERE m.session_id = ? AND p.list_id = ? AND p.unit_key = ? AND p.email_id = ? LIMIT 1",
+  ).bind(s.id, list.id, unitKey, emailId).first());
+}
