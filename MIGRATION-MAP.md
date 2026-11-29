@@ -1,0 +1,83 @@
+# MIGRATION-MAP: where Attendance's schema came from
+
+Source: voter-list branch `split-source` (commit in `VENDOR.lock`), `migrations/0001` to `0020`. Attendance starts a **new** numbering with its own database
+(PLAN-AT1 section 5, slice A4): no table, key or cookie is shared with Voter List. Nothing here is applied to any remote database.
+
+Two files: `migrations/0001_core.sql` (everything below except memberships) and `migrations/0002_memberships.sql`.
+
+## 1. Piece by piece
+
+| New (Attendance) | Came from (voter-list) | What changed |
+|---|---|---|
+| `users` | 0001 `users` | `display_name` dropped (Attendance does not use it; less personal data) |
+| `sessions` | 0001 `sessions` | `society_id` -> `list_id`, references `att_lists`; same rule: a member session has a list, a staff session none; index on `list_id` added for the erase |
+| `otp_codes` | 0001 `otp_codes` | `society_id` -> `list_id` |
+| `rate_hits` | 0001 `rate_hits` and its index, plus `idx_rate_hits_ts` from 0006 | **new triggers** `trg_rate_hits_no_email` and `trg_rate_hits_no_email_upd`: a key must not hold an `@`, on insert or update. Voter List built keys such as `otp-email:<address>`; here a key is a private code |
+| `mail_outbox` | 0001 `mail_outbox` | **new column** `list_id` (nullable), so the erase can remove the mails of one list; `to_addr` is now `COLLATE NOCASE`. The schema cannot make a member-code mail carry `list_id` (`kind` is free text); the erase also removes a mail with `list_id` NULL to a person of the list, and A6 must still set `list_id` |
+| `audit_entries` | 0003 `audit_entries` and its two triggers `trg_audit_no_update`, `trg_audit_no_delete` | `society_id` -> `list_id`; **new triggers** `trg_audit_no_email` (also on the `type` column) and `trg_audit_no_replace` (second line; the first is `src/vendor/log.ts`, which refuses a whole e-mail or phone number) |
+| `guard_assert`, `trg_guard_assert` | 0004 | none (the `list_changes` part of 0004 is Voter List's) |
+| `att_lists` | 0001 `societies` (only `id`, `name`, `country`, `tz_offset_min`, `verify_slug`, `created_by`, `created_at`) and 0009 `societies.purpose` | `purpose` ('voter_list' / 'attendance_upload') becomes `source` ('snapshot' / 'upload'); **new** `source_list_id` (the Voter List `listId` of a snapshot, unique) and `erased_at` (Voter List kept it on `societies`; 0010 read it); `verify_slug` now has a 16-hex CHECK (the old regex lived in `store.ts`); **new triggers** `trg_att_lists_no_delete` (a list is never deleted, it is erased), `trg_att_lists_fixed` (identity cannot change; an erased row is not edited any more) and `trg_att_lists_no_replace`. Everything else on `societies` (kind, reg_no, rules, weights, dues, draft pointer) is Voter List's and not taken |
+| `att_snapshots` | none (new, PLAN-AT1 M7) | one row per snapshot imported or sheet uploaded, with the fingerprints; the Organizer's e-mail ID (`issuedTo`) is checked on import and not stored; **new triggers** `trg_att_snapshots_no_update` (a row is never changed), `trg_att_snapshots_no_replace`, `trg_att_snapshots_no_delete` |
+| `att_people` | 0005 `voters` (unit, unit_key, name, mobile, email) | not a copy of `voters`: one frozen row per person per snapshot (see section 3), with a `source` column; `UNIQUE (snapshot_id, unit_key, email_id)` is the old `UNIQUE (society_id, unit_key, email)` of 0005; **new triggers** `trg_att_people_no_update`, `trg_att_people_no_delete` and `trg_att_people_no_replace` |
+| `att_sessions` | 0009 `att_sessions` | `society_id` -> `list_id`; **new** `snapshot_id`; title CHECK is `length >= 2` and the upper limit is the trigger below; **new triggers** `trg_att_sessions_fixed` (a session never moves list or snapshot), `trg_att_sessions_closed_final` (a closed session is not reopened or edited), `trg_att_sessions_no_replace` and `trg_att_sessions_no_delete` |
+| `trg_att_sessions_title_ins`, `trg_att_sessions_title_upd` (80 letters) | 0011 | same text. The old 0009 CHECK of 2 to 120 is gone because 0001 is written once, in final form |
+| `att_marks` | 0009 `att_marks` | PK `(session_id, person_key)` instead of `(session_id, voter_id)`; the foreign key to `voters(society_id, voter_id)` is now two composite foreign keys, to `att_sessions (id, list_id, snapshot_id)` and to `att_people (list_id, snapshot_id, person_key)`, so a mark can never join a session and a person of different lists or snapshots |
+| `unit_at_mark TEXT NOT NULL` | 0015 `ALTER TABLE ... ADD COLUMN unit_at_mark TEXT` plus the backfill `UPDATE` | NOT NULL from the start (there is nothing to backfill); **new trigger** `trg_att_marks_unit`: it must equal the person's unit on the snapshot |
+| `trg_att_marks_no_update` | 0009 (dropped and made again, unchanged, by 0015) | same |
+| `trg_att_marks_no_delete` | 0009, then 0010 (delete when the list is erased), 0013 (and when the voter is `removed`), 0014 (and when the voter is in `att_purge`) | **only 0010's rule is kept**: delete only when `att_lists.erased_at IS NOT NULL`. 0013 and 0014 are gone, see section 2 |
+| `ux_att_marks_one_self_mark` | 0012 | same index: `(session_id, marked_by) WHERE method = 'email'` |
+| `trg_att_*_erased_ins`, `trg_att_snapshots_no_delete`, `trg_memberships_erased_ins`, `trg_*_erased_upd` (sessions, otp_codes, mail_outbox, memberships) | none (new) | an erased list takes no new row (and no UPDATE moves a row onto it) on every table with a list_id except `audit_entries`, which holds no address; a mail with list_id NULL cannot be guarded; and parents are deleted only on erase, so the erase cannot be defeated by a late insert |
+| `memberships` (0002) | 0001 `memberships`, rebuilt by 0005 `memberships_new` | `society_id` -> `list_id`; roles `organizer` and `co-organizer` (was organizer / officer, then organizer / host); `mobile` and `permanent` dropped (the standing host seat, decision D8: PLAN-AT1 section 4 says drop it, the BOSS default says keep it; A6 must settle whether it is a column, which would be a `0003` migration, or only the `PERMANENT_HOST_EMAIL` setting); `invited_by` is a private code, not an e-mail ID; **new** unique index: one active Organizer per list; no "voter" row (a voter is matched through `att_people.email_id`) |
+
+## 2. Voter List files not taken, and why
+
+| Old file | Not taken because |
+|---|---|
+| 0001 `societies` (rest), `memberships` | Voter List's. Taken in the reduced form above |
+| 0002 `list_versions`, `list_rows`, `imports`, `list_changes` | the list itself and its editing history stay in Voter List; Attendance reads the signed snapshot instead |
+| 0003 `claims`, `claim_docs`, `freezes`, `freeze_rows`, `orders` | Voter List's workflow; `orders` is payment (no payment table here). `audit_entries` taken |
+| 0004 (rest: `list_changes` columns, indexes, one-copy-per-event) | Voter List's. `guard_assert` taken |
+| 0005 `voters`, `voter_docs`, `voter_events`, `publications`, `publication_rows` | Voter List's enrolment and publication; replaced by `att_snapshots` and `att_people` |
+| 0006 indexes | `idx_voters_removed` is for Voter List's `voters`; `idx_rate_hits_ts` is taken into 0001 |
+| 0007 reasons | why a person may not vote: not used by Attendance |
+| 0008 central pay | payment; no payment table |
+| 0010 attendance erase | its rule is kept (see `trg_att_marks_no_delete`), as part of 0001 |
+| 0011, 0012, 0015 | folded into 0001, see the table above |
+| **0013 attendance purge, 0014 purge marker, `att_purge`** | **dropped on purpose** (PLAN-AT1 2a): a snapshot is frozen, so a person can no longer be withdrawn from under a mark, so the "delete the marks of a removed or purged voter" exceptions have no reason to exist. The only way to delete a mark is the Organizer erase |
+| 0016 results, 0017 meetings, 0018 elections | other products; they read Attendance through the contract of slice A12, not through tables |
+| 0019 snapshot dues, 0020 proxies | Voter List's. Attendance does not read dues or proxies (`weightMilli`, arrears and `proxiesFor` are ignored) |
+| 0009 `societies.purpose` | replaced by `att_lists.source` |
+
+## 3. What `att_people` holds
+
+From **snapshot version 3** (`docs/snapshot-v3.json` and `docs/SNAPSHOT.md` of voter-list; made-up example `docs/snapshot-v3.example.json`):
+
+| Snapshot field | Column |
+|---|---|
+| `people[].emailId` | `email_id` (trimmed, lower case; the table refuses upper case) |
+| `people[].name` | `name` (versions 1 and 2 have none: `''`) |
+| `people[].unit` | `unit`, and `unit_key` (normalised by `unitKey`, `src/vendor/text.ts`) |
+| `people[].capacity` | `capacity` (Owner, Co-owner, Tenant, Member, or NULL) |
+| `people[].canAttend` | `can_attend` |
+| not carried: `canVote`, `weightMilli`, `weightBasis`, `arrears`, `proxyFor`, `proxiesFor` | PLAN-AT1 section 3 "Not needed by Attendance" |
+| `listId` | `att_lists.source_list_id` |
+| `list.name`, `list.country`, `list.tzOffsetMin` | `att_lists.name`, `country`, `tz_offset_min` |
+| `snapshotVersion`, `asOf`, `snapshotFingerprint`, `frozenList.fingerprint`, `frozenList.cutoffAt` | `att_snapshots.snapshot_version`, `as_of`, `snapshot_fingerprint`, `frozen_fingerprint`, `frozen_cutoff_at` |
+| `issuedTo` | not stored (checked against the signed-in Organizer when the file is imported) |
+| (derived) | `person_key = sha256(unit + "\n" + email_id)`, `src/person.ts`; a person who moves flat gets a new key |
+
+From an **uploaded sheet** (`src/vendor/importer.ts`, as `uploadRoster` reads it in voter-list): `unit`, `name`, `mobile`, `email` become `unit`/`unit_key`, `name`, `mobile`, `email_id`; `source = 'upload'`; the snapshot row has no fingerprint. A snapshot person must have `mobile = ''` (a snapshot has none), which the table checks. `att_people.source` must equal the `source` of its `att_snapshots` row (composite foreign key), and an `att_snapshots` row's source must equal its list's.
+
+## 4. The Organizer erase (decision D6), and what the audit chain keeps
+
+**How the erase works despite the append-only triggers.** The triggers do not say "never delete"; they say "never delete unless the list is erased". `att_lists.erased_at` is the switch: `trg_att_marks_no_delete`, `trg_att_people_no_delete`, `trg_att_sessions_no_delete` and `trg_att_snapshots_no_delete` all have `WHEN (SELECT erased_at FROM att_lists WHERE id = OLD.list_id) IS NULL`. `src/erase.ts` builds one batch: first `UPDATE att_lists SET erased_at = ?, created_by = '', name = 'Erased list', country = ''` (the free text of the tombstone; id, source, source_list_id, verify_slug, tz_offset_min and created_at stay, and an erased list row accepts no further UPDATE), then a guard (a second erase fails with a 409 and changes nothing), then the deletes. The batch is atomic and is committed together with its signed audit line. `UPDATE` of marks and people stays refused even after the erase, and an erased list refuses any new row or update onto it (`trg_*_erased_ins`, `trg_*_erased_upd`). The list row stays as a tombstone (`trg_att_lists_no_delete`), so its link can answer "erased".
+
+**Removed by the erase:** every mark, session, person (e-mail ID, name, mobile), snapshot row, membership (the staff e-mail IDs), member sign-in and sign-in code of the list, the mails recorded for it (and any mail without `list_id` addressed to one of its people), and the sign-in account (users, staff sessions, staff codes, staff mails) of each staff member who works on no other list. A person who also works on another list keeps their account. `test/erase.test.ts` dumps every table to text and searches it for each seeded address, name and free-text title, before and after.
+
+**What the audit chain keeps, and why that is not personal data in the plain sense.** `audit_entries` is never changed or deleted, not even by the erase. Its entries hold: the list id, a sequence number, a time, a type, hashes and signatures, a private code in the `actor` (an HMAC of the e-mail ID with Attendance's own `PEPPER`, 12 hex characters), counts, fingerprints and ids. **No e-mail ID, no phone number and no name.** Three things make that so: `src/vendor/log.ts` refuses a payload that contains a whole e-mail or phone number; the table trigger `trg_audit_no_email` refuses any entry whose `entry_json` or `type` contains `@`; `verifyAudit` also compares the `ts` and `type` columns with the signed entry; and the callers write ids and counts, not names (the test `the chain keeps no e-mail address and no name` seeds names and addresses and searches the chain). Honest limit: a private code is **pseudonymous, not anonymous**: someone who holds the pepper and can guess an e-mail ID can test the guess. Names cannot be detected by a trigger; keeping them out is the callers' duty and is tested in `test/audit-chain.test.ts` and `test/erase.test.ts`, and will need a test per new log line type when the routes arrive (A5 to A8).
+
+**INSERT OR REPLACE and UPDATE OR REPLACE.** SQLite fires the DELETE triggers of a row removed by REPLACE only when `recursive_triggers` is ON; it is OFF in bun:sqlite and in D1, and nothing here turns it on. So every guarded table (`att_lists`, `att_snapshots`, `att_people`, `att_sessions`, `att_marks`, `audit_entries`) is `WITHOUT ROWID` (no rowid exists to replace on or to move, and a statement that names `rowid`, `_rowid_` or `oid` fails; a rowid check in a trigger was rejected because `NEW.rowid` is -1 in a BEFORE INSERT trigger when none is given) and has a BEFORE INSERT trigger `trg_*_no_replace` that refuses a row conflicting on any declared unique constraint (primary key, UNIQUE, partial unique index), and the BEFORE UPDATE triggers refuse the conflicting UPDATEs. The triggers abort, so `INSERT OR IGNORE` and `ON CONFLICT DO NOTHING` also error on these tables (A5 must check first or catch it). **Addresses:** `users.email`, `sessions.email`, `otp_codes.email`, `mail_outbox.to_addr`, `memberships.email` and `att_people.email_id` have a CHECK (no ASCII upper case, no space/tab/newline at either end); non-ASCII letters are not checked (SQLite folds ASCII only), so A6 must lower-case with Unicode rules and NFC on write. Not guarded: `users`, `sessions`, `otp_codes`, `memberships` (no append-only rule; `sessions`, `otp_codes`, `mail_outbox` and `memberships` refuse an insert or update onto an erased list). Known limits: the audit chain does not show a removed tail unless the caller keeps an earlier head; names and obfuscated addresses in a payload are not detected by the database; `person_key` is not checked against sha256(unit, e-mail) and a `can_attend = 0` person can be marked at database level (the code must refuse both); the standing host seat (`PERMANENT_HOST_EMAIL` setting or a column) is open until A6.
+
+## 5. Not done in this slice
+
+No snapshot intake (A5), no sign-in code (A6), no routes or upload (A7, A8), no `error-messages.ts` (A7). `HttpError` is the existing `src/errors.ts`. Nothing is applied to any remote database; `bun:sqlite` stands in for D1 in the tests.
