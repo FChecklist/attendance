@@ -339,21 +339,25 @@ export function effectiveRows(input: Pick<CheckInContext, "snapshot" | "eventId"
  * remote). Principals are NOT listed: computeQuorum reads proxies from the same voter list and counts them only for a present holder, according
  * to the caller's own parameters (proxies, remote, cap, floor).
  *
- * One difference to know about: computeQuorum counts every proxy the voter list shows for a present holder. If a holder did not check in for
- * one of them, it is listed in `warnings` (proxy_not_checked_in) so the difference is never silent.
+ * Each entry carries `proxiesConfirmed`: the principals that holder actually checked in for (empty when none), so computeQuorum counts only
+ * those. A proxy the voter list shows but the holder did not confirm is not counted; it is listed in `warnings` (proxy_not_checked_in) for information.
  */
 export function presentFromRows(input: Pick<CheckInContext, "snapshot" | "eventId" | "rows">): PresentOutcome {
   const p = prepare({ ...input, holder: "nobody@example.com" });
   if (!p.ok) return p;
   const { rows, byEmail } = p.ctx;
-  const present: PresentPerson[] = [...rows.own.values()].sort((a, b) => byText(a.emailId, b.emailId)).map((r) => ({ emailId: r.emailId, mode: r.mode }));
+  // proxiesConfirmed is always given (empty when none): exactly the principals this holder has a standing proxy row for. Rows whose principal
+  // is here in person (superseded) or whose proxy is no longer on the voter list (ended) are not in rows.proxyBy, so they never appear.
+  const confirmed = new Map<string, string[]>();
+  for (const r of rows.proxyBy.values()) confirmed.set(r.heldBy!, [...(confirmed.get(r.heldBy!) ?? []), r.emailId]);
+  const present: PresentPerson[] = [...rows.own.values()].sort((a, b) => byText(a.emailId, b.emailId)).map((r) => ({ emailId: r.emailId, mode: r.mode, proxiesConfirmed: (confirmed.get(r.emailId) ?? []).sort(byText) }));
   const warnings: CheckInWarning[] = [];
   for (const r of rows.own.values()) {
     for (const pe of byEmail.get(r.emailId)?.proxiesFor ?? []) {
       const pp = byEmail.get(pe);
       if (pe === r.emailId || !pp || !pp.canVote) continue; // a quorum would not count these either
       if (rows.proxyBy.get(pe)?.heldBy === r.emailId || rows.own.has(pe)) continue;
-      warnings.push({ code: "proxy_not_checked_in", who: pe, message: `${r.emailId} is checked in and the voter list shows a proxy for ${pe}, but nobody checked in for ${pe}. A quorum worked from the voter list will still count that proxy.` });
+      warnings.push({ code: "proxy_not_checked_in", who: pe, message: `${r.emailId} is checked in and the voter list shows a proxy for ${pe}, but nobody checked in for ${pe}. It is not in proxiesConfirmed, so a quorum will not count it.` });
     }
   }
   for (const r of rows.proxyBy.values()) {

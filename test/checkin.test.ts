@@ -181,7 +181,7 @@ describe("idempotent, duplicates and case variants", () => {
     expect(later.newRows).toEqual([row("h", "in_person"), row("b", "in_person", "h", 3000)]);
     const all = [...first.newRows, ...later.newRows];
     const p = presentFromRows({ snapshot: base(trio).snapshot, eventId: EV, rows: all });
-    expect(p.ok && p.present).toEqual([{ emailId: em("h"), mode: "in_person" }]);
+    expect(p.ok && p.present).toEqual([{ emailId: em("h"), mode: "in_person", proxiesConfirmed: [em("a"), em("b")] }]);
   });
   test("in person first, then remote: no row is added", () => {
     expect(good(confirm(trio, [row("h", "in_person")], "h", "remote", true, [])).newRows).toEqual([]);
@@ -390,11 +390,12 @@ describe("quorum agrees with the check-in rows", () => {
     expect(check(people, rows, { proxies: "count", remote: "ignore" }).q.result.present).toBe(800);
     expect(check(people, rows, { proxies: "count", remote: "count", cap: { share: { num: 1, den: 5 } } }).q.result.present).toBe(Math.min(6000, Math.floor(total(people) / 5)) + 800);
   });
-  test("a holder who did not check in for a listed proxy: quorum still counts it, and the difference is reported, never silent", () => {
+  test("a holder who did not check in for a listed proxy: quorum does not count it, and it is reported too", () => {
     const rows = run([["h", "in_person", true, ["a"]]]);
     const { p, q } = check(people, rows, { proxies: "count", basis: "weight" });
     expect(p.warnings).toMatchObject([{ code: "proxy_not_checked_in", who: em("b") }]);
-    expect(q.result.present).toBe(1000 + 2000 + 3000);
+    expect(q.result.present).toBe(1000 + 2000);
+    expect(q.report.find((l) => l.code === "proxy_not_confirmed")?.who).toBe(em("b"));
     expect(oracle(people, p.effective, { proxies: "count", remote: "count", basis: "weight" })).toBe(1000 + 2000);
   });
   test("a proxy row whose holder is not checked in is reported, and quorum does not count it", () => {
@@ -414,7 +415,7 @@ describe("quorum agrees with the check-in rows", () => {
   test("the present list holds only people who checked in themselves, sorted, in person over remote", () => {
     const rows = [row("g", "remote"), row("g", "in_person"), row("a", "remote"), row("c", "in_person", "g", 500)];
     const p = presentFromRows({ snapshot: base(people).snapshot, eventId: EV, rows });
-    expect(p.ok && p.present).toEqual([{ emailId: em("a"), mode: "remote" }, { emailId: em("g"), mode: "in_person" }]);
+    expect(p.ok && p.present).toEqual([{ emailId: em("a"), mode: "remote", proxiesConfirmed: [] }, { emailId: em("g"), mode: "in_person", proxiesConfirmed: [em("c")] }]);
   });
   test("presentFromRows refuses what the other functions refuse", () => {
     expect(presentFromRows({ snapshot: base(people).snapshot, eventId: "ev-9", rows: [] })).toMatchObject({ ok: false });

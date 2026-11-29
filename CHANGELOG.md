@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0 fix before audit (still not released)
+
+- **Wrong quorum fixed:** `computeQuorum` counted every proxy the snapshot showed for a present holder, so a proxy the holder declined was still counted. A present entry can now carry `proxiesConfirmed` (the principals the holder confirmed). Only principals the snapshot shows for that holder may be named; naming another is refused and never counted. A shown proxy not in the list is not counted and is reported as `proxy_not_confirmed`.
+- `presentFromRows` always gives `proxiesConfirmed` (empty when none was confirmed). Superseded rows (principal in person) and ended rows (proxy no longer on the list) never appear in it.
+- **Behaviour change for AT-2 callers:** when proxies are counted and a counted holder who holds proxies on the snapshot has no `proxiesConfirmed`, `computeQuorum` returns a question (`present.proxiesConfirmed`). We chose this over keeping the old "count every proxy shown" meaning, because that meaning can give a wrong result without saying so. No question when proxies are ignored, the holder has no proxies, or the holder is not counted.
+- The "known difference" noted below no longer exists; `proxy_not_checked_in` stays as an information warning.
+
 ## 0.6.0 (not released; release date blank)
 
 - AT-3: proxy-aware check-in, a pure library (no route, storage or screen). `offerCheckIn` (step 1) says what a holder can be checked in for: themself, and each proxy the voter list's proxy register shows for the named meeting (snapshot version 2, `proxiesFor`), each with its own weight; each proxy not offered comes back with a plain reason. `confirmCheckIn` (step 2) takes an explicit confirmed list (nothing preselected; anything not offered refuses the whole check-in and records nothing) and returns the new rows: one for the holder and one per principal flagged `viaProxy` with the holder link and the mode (in person or remote).

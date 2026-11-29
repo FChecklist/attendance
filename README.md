@@ -25,7 +25,7 @@ import { computeQuorum } from "./src/index";
 
 const out = computeQuorum({
   snapshot: { data: snapshotJson, verifiedByCaller: true }, // see "What you must verify"
-  present: [{ emailId: "ana@example.com", mode: "in_person" }],
+  present: [{ emailId: "ana@example.com", mode: "in_person", proxiesConfirmed: [] }],
   expectedProxyEvent: "ev-2026-agm", // required when proxies are counted from a version 2 file
   params: { attempt: "first", basis: "weight", percent: { num: 1, den: 4 }, strict: false, cap: "none",
             proxies: "count", remote: "count", floorPersons: "none", onFailure: "adjourn",
@@ -58,7 +58,9 @@ Then pass `verifiedByCaller: true`. Without it the call is refused. The record s
 
 ### Proxy holders
 
-A **holder** is a person who is on the snapshot, may attend, is present (in person, or remotely when remote counts) and holds proxies. A holder **need not have a vote of their own**: a present person with no vote can hold proxies, and those proxies count when proxies are counted (they add to the total of present, and the cap still applies to what one holder counts). A holder who cannot be counted (they may not attend, or joined remotely when remote does not count) has their proxies reported as `proxy_holder_not_counted`, with the reason. A principal must be on the snapshot, able to vote, and not present in their own right.
+A **holder** is a person who is on the snapshot, may attend, is present (in person, or remotely when remote counts) and holds proxies. A holder **need not have a vote of their own**: a present person with no vote can hold proxies, and those proxies count when proxies are counted (they add to the total of present, and the cap still applies to what one holder counts). A holder who cannot be counted (they may not attend, or joined remotely when remote does not count) has their proxies reported as `proxy_holder_not_counted`, with the reason. A principal must be on the snapshot, able to vote, not present in their own right, and **confirmed by the holder** (see below).
+
+**Which proxies the holder confirmed.** A present entry may carry `proxiesConfirmed`: the principals the holder confirmed they are present for. Only a proxy the snapshot shows for that holder may be named; naming any other is **refused** and nothing is counted. A proxy shown on the snapshot but not in the list is **not counted** and is reported as `proxy_not_confirmed`. An empty list means none was confirmed. **If proxies are counted and a holder who holds proxies on the snapshot has no `proxiesConfirmed` at all, `computeQuorum` returns a question** (`present.proxiesConfirmed`) instead of a result. We chose the question over keeping the AT-2 meaning ("every proxy the list shows counts") because that meaning silently counts a proxy the holder declined, which is a wrong result; a question can only delay an answer. This is a change for AT-2 callers that count proxies: add the list (pass the snapshot's proxies if that is truly what you mean). It is not needed when proxies are ignored, when the holder holds no proxies, or when the holder is not counted anyway.
 
 ### The meeting the proxies belong to
 
@@ -130,9 +132,9 @@ const q = computeQuorum({ snapshot: ctx.snapshot, present: p.present, params, ex
 
 ### Using it with quorum
 
-`effectiveRows` returns the rows that stand (`effective`), the proxy rows set aside (`superseded`) and the ended ones (`ended`). `presentFromRows` turns them into the `present` list that `computeQuorum` takes: one entry per person who checked in themself, in person over remote. Principals are **not** listed: `computeQuorum` reads proxies from the same voter list and counts them for a present holder according to **your** parameters (proxies, remote, cap, least number of persons). The tests check that the two libraries agree for every combination of proxies, remote, basis and cap, in a random property test and in worked cases.
+`effectiveRows` returns the rows that stand (`effective`), the proxy rows set aside (`superseded`) and the ended ones (`ended`). `presentFromRows` turns them into the `present` list that `computeQuorum` takes: one entry per person who checked in themself, in person over remote. Every entry **always** carries `proxiesConfirmed`: exactly the principals that holder has a standing proxy row for (empty when none). Principals who are present in person (superseded rows) or whose proxy is no longer on the voter list (ended rows) never appear in it. Principals are not listed as present themselves: `computeQuorum` counts only the confirmed proxies for a present holder, according to **your** parameters (proxies, remote, cap, least number of persons). The tests check that the two libraries agree for every combination of proxies, remote, basis and cap, in a random property test and in worked cases.
 
-**One difference you should know about:** `computeQuorum` counts every proxy the voter list shows for a present holder. If a holder chose not to check in for one of them, quorum still counts it. `presentFromRows` lists each such proxy in `warnings` (`proxy_not_checked_in`) so it is never silent; it does not change the voter list file. A proxy row whose holder is not checked in is warned about too (`proxy_holder_not_checked_in`) and quorum does not count it.
+**A proxy the holder did not check in for is not counted.** `presentFromRows` also lists each such proxy in `warnings` (`proxy_not_checked_in`, information only, and `computeQuorum` reports it as `proxy_not_confirmed`); it does not change the voter list file. A proxy row whose holder is not checked in is warned about too (`proxy_holder_not_checked_in`) and quorum does not count it.
 
 ### What AT-3 does not do
 

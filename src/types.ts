@@ -38,7 +38,17 @@ export interface QuorumParams {
   source: ParamSource;
 }
 
-export interface PresentPerson { emailId: string; mode: "in_person" | "remote" }
+export interface PresentPerson {
+  emailId: string;
+  mode: "in_person" | "remote";
+  /**
+   * The principals this person confirmed they are checking in for (their proxies). Only principals the voter list shows as this person's
+   * proxies may be named: naming any other is refused, never counted. An empty list means none was confirmed. When proxies are counted and
+   * this person holds proxies on the voter list, the list is required: without it computeQuorum returns a question (it never guesses that
+   * every proxy shown was confirmed). `presentFromRows` always gives it.
+   */
+  proxiesConfirmed?: readonly string[];
+}
 
 export interface QuorumInput {
   snapshot: { data: unknown; /** you must set this to true only after YOU verified the signature, see README */ verifiedByCaller: boolean };
@@ -54,7 +64,7 @@ export interface Problem { field: string; message: string }
 export type ReasonCode =
   | "not_on_snapshot" | "may_not_attend" | "no_vote" | "remote_not_counted" | "listed_twice" | "same_unit_counted_once"
   | "proxy_ignored_by_rule" | "proxy_holder_not_counted" | "principal_present" | "principal_unit_already_counted"
-  | "principal_cannot_vote" | "principal_not_on_snapshot" | "proxy_listed_twice" | "proxy_to_self" | "capped";
+  | "principal_cannot_vote" | "proxy_not_confirmed" | "principal_not_on_snapshot" | "proxy_listed_twice" | "proxy_to_self" | "capped";
 
 export interface ReportLine { code: ReasonCode; who: string | null; message: string }
 
