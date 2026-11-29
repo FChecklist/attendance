@@ -2,13 +2,14 @@
 //   1 the public session list shows no title or place for a Voter List link
 //   2 one e-mail ID marks one person in a session, even on several flats
 //   3 the co-organizer's view (CSV, find box, view label)
-// Sections 4 and 5 (Hindi, my/your words) are A10; section 6 and the page tests of section 3 are A9. See TEST-MAP.md. Assertions are the source's; what changed is the set-up (the harness
+// Sections 4 and 5 (Hindi, my/your words) are A10. The page tests of section 3, all of section 6 and the voter page header were added in A9 (at the end of this file). See TEST-MAP.md. Assertions are the source's; what changed is the set-up (the harness
 // stands in for the Voter List), the column names, and the cases that A6 or the schema made impossible (said where they are).
 import { describe, expect, test } from "bun:test";
 import * as EM from "../src/error-messages";
 import { zipStored } from "../src/vendor/zip";
 import { enrolVoter, keyOf, makeHarness, newList, SEED, waiting } from "./harness";
 import { callLiterals, possessivesIn, read, sentences } from "./scan";
+import { FULL_LINE, LIMITED_LINE, LOAD_FAILED, MANY_FLATS_LINE, TRY_AGAIN, httpErr, retryButtons, runPage, tick } from "./page-run";
 
 // ------------------------------------------------------------------------------------------------------------------ a list with one e-mail ID on two flats
 const START = Date.UTC(2026, 11, 5, 12, 30); // 2026-12-05T18:00 in India
@@ -214,7 +215,7 @@ describe("3. the co-organizer's view: CSV, find box and the page", () => {
     expect((await detail(s, id, s.jar, "asha")).json.people.map((p: any) => p.unit)).toEqual(["A-1"]);
     expect((await detail(s, id, s.jar, "A-1")).json.people).toHaveLength(1);
   });
-  // (the five tests that run the pages on a fake page are A9: public/assets/attendance.js is not in this repo yet)
+  // (the four tests that run the page on a fake page were added in A9: see "3. the co-organizer's view: the page" at the end of this file)
 });
 
 // ------------------------------------------------------------------------------------------------------------------ 4 (the one test of block 4 that needs the roster upload)
@@ -243,3 +244,135 @@ describe("4. Hindi for the texts the server builds (the part that reads a sheet)
     expect(EM.UPLOAD_ERRORS).toContain("This Excel file is larger than 8 MB. Please split the list."); expect(EM.UPLOAD_ERRORS).toContain("This file is larger than 3 MB. Please split the list.");
   });
 });
+
+
+// ------------------------------------------------------------------------------------------------------------------ A9: the page tests of sections 3 and 6, and the header
+// Ported from the source (TEST-MAP.md): the pages run on the tiny fake page of test/page-run.ts. Changed: the lists the page is given have this repo shape (source, verifySlug).
+describe("3. the co-organizer's view: the page", () => {
+  // ---- the page (run on a tiny fake page, as in the earlier round tests)
+  const OPEN = { id: "att_1", title: "Meeting", status: "open", startsAt: "2026-12-05T18:00", place: "Hall", modeText: "Online", mode: "online", counts: { present: 0, eligible: 2 } };
+  async function pageAt(role: "organizer" | "co-organizer", view?: string) {
+    const pg = runPage("public/assets/attendance.js", async (_m, p) => {
+      if (p === "/api/attendance/lists") return { email: "o@x.com", countries: ["India"], lists: [{ id: "lst_1", name: "L", source: "snapshot", role, verifySlug: "0123456789abcdef" }] };
+      if (p.includes("/attendance/sessions/att_1")) return { session: OPEN, people: [{ voterId: "v1", unit: "A-1", name: "Asa", email: "a", present: false }], ...(view ? { view } : {}) };
+      if (p.endsWith("/attendance/sessions")) return { sessions: [OPEN] };
+      return {};
+    });
+    await tick(); await tick();
+    await pg.find((n) => n.tag === "button" && n.kids.join("") === "Open")[0].attrs.on.click(); await tick();
+    return pg;
+  }
+  test("the page shows the limited view to a co-organizer, and the find box asks for a flat or member ID only", async () => {
+    const pg = await pageAt("co-organizer", "limited");
+    expect(pg.text()).toContain(LIMITED_LINE); expect(pg.text()).not.toContain(FULL_LINE);
+    expect(pg.find((n) => n.tag === "input" && n.attrs.id === "fd")[0].attrs.placeholder).toBe("Flat / House / Member ID");
+  });
+  test("the page shows the full view to the Organizer, and the find box also takes a name", async () => {
+    const pg = await pageAt("organizer", "full");
+    expect(pg.text()).toContain(FULL_LINE); expect(pg.text()).not.toContain(LIMITED_LINE);
+    expect(pg.find((n) => n.tag === "input" && n.attrs.id === "fd")[0].attrs.placeholder).toBe("Flat / House / Member ID or Name");
+  });
+  test("the page follows the view the server names, not the role: when they differ, the server's view is the one shown", async () => {
+    expect((await pageAt("organizer", "limited")).text()).toContain(LIMITED_LINE);
+    expect((await pageAt("co-organizer", "full")).text()).toContain(FULL_LINE);
+  });
+  test("when the answer has no view, the page follows the role (a co-organizer is shown the limited view)", async () => {
+    expect((await pageAt("co-organizer")).text()).toContain(LIMITED_LINE);
+    expect((await pageAt("organizer")).text()).toContain(FULL_LINE);
+  });
+});
+
+describe("6. a failed first load shows a kind error with a retry, not a stuck Loading", () => {
+  const PAGES = [
+    { name: "organizer page", file: "public/assets/attendance.js", ok: async (_m: string, p: string) => { if (p === "/api/attendance/lists") throw httpErr(401); return {}; }, drawn: "Send a code", firstPath: "/api/attendance/lists" },
+    { name: "voter page", file: "public/assets/attend.js", ok: async (_m: string, p: string) => { if (p.endsWith("/attend/me")) throw httpErr(401); return { list: "Hall list", sessions: [] }; }, drawn: "Hall list", firstPath: "/api/v/abc/attendance" },
+  ];
+  for (const P of PAGES) for (const status of [500, 503, 404, 403, 0]) {
+    test(`${P.name}: a ${status || "dropped connection"} answer shows the kind line and a Try again button; pressing it loads the page`, async () => {
+      let failing = true; const calls: string[] = [];
+      const pg = runPage(P.file, async (m, p) => { calls.push(m + " " + p); if (failing) throw httpErr(status, status ? "Something went wrong on our side. Nothing was lost; please try again." : "The connection dropped. Nothing was changed. Please try again."); return P.ok(m, p); });
+      await tick();
+      expect(pg.root.kids.length, "the page is no longer the bare Loading line").toBeGreaterThan(0);
+      expect(pg.text()).toContain(LOAD_FAILED);
+      expect(pg.text()).toContain(status ? "Something went wrong on our side." : "The connection dropped.");
+      const retry = retryButtons(pg); expect(retry).toHaveLength(1); expect(retry[0].attrs.type).toBe("button");
+      failing = false; calls.length = 0; await retry[0].attrs.on.click(); await tick();
+      expect(calls[0]).toContain(P.firstPath);
+      expect(pg.text()).not.toContain(LOAD_FAILED); expect(pg.text()).toContain(P.drawn);
+    });
+  }
+
+  test("a retry that fails again shows the line and the button again, and a later success loads the page", async () => {
+    let fails = 2;
+    const pg = runPage("public/assets/attendance.js", async (_m, p) => { if (fails > 0) { fails--; throw httpErr(502); } if (p === "/api/attendance/lists") throw httpErr(401); return {}; });
+    await tick(); expect(retryButtons(pg)).toHaveLength(1);
+    await retryButtons(pg)[0].attrs.on.click(); await tick(); expect(pg.text()).toContain(LOAD_FAILED); expect(retryButtons(pg)).toHaveLength(1);
+    await retryButtons(pg)[0].attrs.on.click(); await tick(); expect(pg.text()).toContain("Send a code");
+  });
+
+  test("organizer page: the sessions of the chosen list failing to load also shows the line and the button", async () => {
+    let ok = false;
+    const pg = runPage("public/assets/attendance.js", async (_m, p) => {
+      if (p === "/api/attendance/lists") return { email: "o@x.com", countries: [], lists: [{ id: "lst_1", name: "L", source: "snapshot", role: "organizer", verifySlug: "0123456789abcdef" }] };
+      if (p.endsWith("/attendance/sessions")) { if (!ok) throw httpErr(500); return { sessions: [] }; }
+      return {};
+    });
+    await tick(); expect(pg.text()).toContain(LOAD_FAILED); expect(retryButtons(pg)).toHaveLength(1);
+    ok = true; await retryButtons(pg)[0].attrs.on.click(); await tick(); expect(pg.text()).not.toContain(LOAD_FAILED); expect(pg.text()).toContain("There is no session yet.");
+  });
+
+  test("voter page: the call for this e-mail ID failing (not 401) also shows the line and the button", async () => {
+    const pg = runPage("public/assets/attend.js", async (_m, p) => { if (p.endsWith("/attend/me")) throw httpErr(500); return { list: "Hall list", sessions: [] }; });
+    await tick(); expect(pg.text()).toContain(LOAD_FAILED); expect(retryButtons(pg)).toHaveLength(1);
+  });
+
+  test("a fault in the page itself (not an answer from the server) shows the same kind line and button, without the script's own words", async () => {
+    const a = runPage("public/assets/attendance.js", async (_m, p) => (p === "/api/attendance/lists" ? {} : {})); await tick(); // an answer with no lists: the page code trips
+    expect(a.text()).toContain(LOAD_FAILED); expect(a.text()).not.toMatch(/undefined|Cannot read|TypeError|is not a function/); expect(retryButtons(a)).toHaveLength(1);
+    const v = runPage("public/assets/attend.js", async (_m, p) => (p.endsWith("/attend/me") ? { email: "a@b.com" } : { list: "Hall list" })); await tick();
+    expect(v.text()).toContain(LOAD_FAILED); expect(v.text()).not.toMatch(/undefined|Cannot read|TypeError|is not a function/); expect(retryButtons(v)).toHaveLength(1);
+  });
+
+  test("the answers that already had their own page are unchanged: 401 opens sign-in, 410 says the list is closed, neither shows the retry", async () => {
+    const a = runPage("public/assets/attendance.js", async () => { throw httpErr(401); }); await tick();
+    expect(a.text()).toContain("Send a code"); expect(retryButtons(a)).toHaveLength(0);
+    const v = runPage("public/assets/attend.js", async () => { throw httpErr(410, "This list has been closed and its details erased."); }); await tick();
+    expect(v.text()).toContain("This list has been closed. Nothing can be marked here."); expect(retryButtons(v)).toHaveLength(0); expect(v.errs).toEqual([]);
+  });
+
+  test("the error words are plain and kind: no my / your, and the line is in the message list", () => {
+    expect(possessivesIn(LOAD_FAILED + " " + TRY_AGAIN)).toEqual([]);
+    expect(EM.ERROR_MESSAGES).toContain(LOAD_FAILED);
+  });
+
+  test("the voter page explains the one-person rule to an e-mail ID that is on more than one flat, and not to one that is on a single flat", async () => {
+    const api = (rows: object[]) => async (_m: string, p: string) => {
+      if (p.endsWith("/attend/me")) return { email: "a@b.com", rows };
+      return { list: "Hall list", sessions: [{ id: "att_1", title: "Meeting", place: "Hall", mode: "online", modeText: "Online", status: "open", startsAt: "2026-12-05T18:00" }] };
+    };
+    const two = runPage("public/assets/attend.js", api([{ voterId: "v1", unit: "A-1" }, { voterId: "v2", unit: "B-2" }])); await tick();
+    expect(two.text()).toContain(MANY_FLATS_LINE);
+    const one = runPage("public/assets/attend.js", api([{ voterId: "v1", unit: "A-1" }])); await tick();
+    expect(one.text()).not.toContain(MANY_FLATS_LINE); expect(one.text()).toContain("Mark present");
+  });
+});
+
+// ------------------------------------------------------------------------------------------------------------------ found while checking the pages in a browser (not one of the six findings)
+describe("the voter page header", () => {
+  test("a signed-in voter sees the e-mail ID and a Sign out button, not the names of page parts (replaceChildren takes children, not an array)", async () => {
+    const calls: unknown[][] = [];
+    const errs: string[] = [];
+    const el = (tag: string, attrs: any = {}, ...kids: any[]) => ({ tag, attrs: attrs || {}, kids: kids.flat(9), addEventListener() {}, append(...k: any[]) { (this as any).kids.push(...k.flat(9)); } });
+    const root: any = { kids: [] as any[], replaceChildren(...k: any[]) { this.kids = k.flat(9); } };
+    const who: any = { replaceChildren(...k: unknown[]) { calls.push(k); } }; // as in a real page: the arguments are kept as given, an array is NOT unpacked
+    const api = async (_m: string, p: string) => (p.endsWith("/attend/me") ? { email: "a@b.com", rows: [{ voterId: "v1", unit: "A-1" }] } : { list: "Hall list", sessions: [] });
+    const VL: any = { el, api, toast() {}, fail: (e: any) => errs.push(String(e)), busy: async (_b: any, f: () => Promise<void>) => f(), captcha: () => ({ node: null, token: () => "t", reset() {} }), err: () => ({ clear() {}, show() {} }), localTime: String, stepbar: () => null, plural: (n: number, a: string) => n + " " + a, stepcards: (steps: any[]) => steps.map((st) => [st.title, st.state === "locked" ? st.lockedNote : st.body()]) };
+    new Function("window", "document", "location", "fetch", read("public/assets/attend.js"))({ VL }, { getElementById: (id: string) => (id === "app" ? root : who) }, { pathname: "/attend/abc", hash: "" }, () => { throw new Error("no fetch"); });
+    await tick();
+    const last = calls[calls.length - 1]!;
+    expect(last.some((x) => Array.isArray(x))).toBe(false);
+    expect(last.map((x: any) => (typeof x === "string" ? x : x.tag))).toEqual(["span", " ", "button"]);
+    expect((last[2] as any).kids.join("")).toBe("Sign out"); expect(errs).toEqual([]);
+  });
+});
+

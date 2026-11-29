@@ -1,0 +1,23 @@
+{
+  "product": "attendance",
+  "version": "0.14.0",
+  "releasedAt": null,
+  "releasedAtIST": "not deployed yet",
+  "changes": [
+    {
+      "version": "0.14.0",
+      "releasedAt": null,
+      "notes": "The pages (A9): the Organizer page at /attendance/ and the voter page at /attend/<link>. Staff sign in with an e-mailed code, make a list from a signed Voter List file or from an uploaded sheet (the sheet is checked first, and the button that makes the list stays off until the check passes), make sessions, mark people present, close a session and download the sheet. A voter signs in with a code, sees their own rows and marks themselves present in an online session. A list made from an uploaded sheet is always labelled: uploaded by the Organizer, not verified by a Voter List. The pages put every name, title and place in as text. Strict security headers and a Content-Security-Policy are set for the pages. No link to terms yet (none exist). Not deployed yet."
+    },
+    {
+      "version": "0.13.0",
+      "releasedAt": null,
+      "notes": "Upload lists and the blank template (A8): an Organizer with no Voter List file can make a list from an Excel or CSV sheet. A value in Allowed to attend that cannot be read refuses the upload. Not deployed yet."
+    },
+    {
+      "version": "0.12.0",
+      "releasedAt": null,
+      "notes": "The attendance core (A7): sessions, marks, counts, the sheet and a voter own rows. Earlier slices are in CHANGELOG.md. Not deployed yet."
+    }
+  ]
+}

@@ -19,6 +19,7 @@ import { parseDelimited } from "../src/vendor/csv";
 import { readXlsx } from "../src/vendor/xlsx";
 import { crc32, zipStored } from "../src/vendor/zip";
 import { buildTemplateXlsx, TEMPLATE_CSV, TEMPLATE_HEADINGS } from "../src/template";
+import { entryText } from "./audit-text";
 import { enrolVoter, makeHarness, newList, waiting, type Harness, type Jar } from "./harness";
 import { makeWorld, ORG, sent, BIG_POOL } from "./signin-helpers";
 
@@ -453,7 +454,7 @@ describe("8. the rate limit, the audit lines, no mail, and an erased list", () =
   test("the audit line of an upload holds counts and the format; no title, name, address, flat or mobile number; the chain verifies and its actor is a private code", async () => {
     const h = await makeHarness(); const jar = await h.staff("solo@sample.example");
     const r = await upload(h, jar, { title: "Rahul Verma Welfare Society", text: csvOf("Tower-9,Priyanka Quillfeather,9123456780,priyanka.q@sample.example", "Tower-10,Omar Thornbury,9123456781,omar.t@sample.example", "x,No Mail,9123456782,") }); expect(r.status).toBe(201);
-    const entries = await auditAll(h.env, r.json.list.id); const text = JSON.stringify(entries);
+    const entries = await auditAll(h.env, r.json.list.id); const text = entryText(entries);   // the entry content only (the signature is random text)
     expect(entries.map((e) => e.entry.type)).toEqual(["attendance.roster_uploaded"]);
     expect((entries[0]!.entry as any).payload).toEqual({ count: 2, skipped: 1, format: "paste" });
     for (const secret of ["Rahul", "Verma", "Society", "Priyanka", "Quillfeather", "Omar", "Thornbury", "Tower", "9123456780", "priyanka", "omar.t", "sample.example", "solo@"]) expect(text, secret).not.toContain(secret);

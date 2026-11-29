@@ -59,7 +59,7 @@ export function filesUnder(dir: string, pattern: RegExp): string[] {
   const out: string[] = [];
   for (const name of readdirSync(dir)) {
     if (name === "node_modules" || name.startsWith(".")) continue;
-    const p = join(dir, name);
+    const p = join(dir, name).split("\\").join("/");   // A9: always "/", so a test can name a file the same way on Windows and elsewhere
     if (statSync(p).isDirectory()) out.push(...filesUnder(p, pattern)); else if (pattern.test(name)) out.push(p);
   }
   return out.sort();

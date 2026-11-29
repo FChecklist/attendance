@@ -1,9 +1,9 @@
 # KNOWLEDGE: attendance (Townhall Records)
 
-Version at the time of writing: 0.13.0 (see version.json; release date blank).
+Version at the time of writing: 0.14.0 (see version.json and public/version.json; release date blank).
 
 ## What it is
-A pure TypeScript library (quorum and check-in), with no route or screen, plus the database schema of A4 that nothing calls yet. Nothing here is deployed.
+A pure TypeScript library (quorum and check-in), plus, since A4 to A9, its own database schema, a router and two pages (sections below). Nothing here is deployed.
 
 - `computeQuorum`: quorum from an eligibility snapshot (version 1 or 2), the people present and the quorum values the caller gives (and `expectedProxyEvent` when proxies are counted from a version 2 file).
 - `offerCheckIn`, `confirmCheckIn`: two-step check-in, including proxies.
@@ -33,8 +33,11 @@ README.md has the full rules and CHANGELOG.md the history.
 ## Upload lists (A8)
 `src/roster.ts` (`uploadRoster`, `myRosters`), `src/template.ts`, four routes in `src/router.ts`. An upload makes a NEW list (`att_lists.source = 'upload'`, `source_list_id` NULL), one `att_snapshots` row (`seq` 1, no fingerprint), the `att_people` rows (`source = 'upload'`), the Organizer's membership and one audit line, in one batch. Rules that must stay true: the route takes no list id, so an upload can never touch an existing list; only a listed Organizer (`ORGANIZERS`) or, where sign-up is open, any signed-in staff person may upload (the check is the first thing `uploadRoster` does, before a preview); size (body 12 MB on this route only, 8 MB of Excel as base64, 3 MB of text) is checked before anything is decoded, and before the rate limit (20 an hour per person, previews count) is used; every address is stored in the `addressOf` form; the audit line holds counts and the format only; no mail is sent; the 10-lists rule is checked twice, the second time inside the batch; `Allowed to attend: No` becomes `can_attend = 0`. The template has the five headings the upload reads, and a test fails if one is added that nothing reads. Everything in the sheet is kept as text; only the export defuses formulas. Not done: the pages that say "uploaded by the Organizer, not verified by a Voter List" (A9), the Hindi lines for the two size messages (A10).
 
+## Pages (A9)
+`public/` holds two plain pages: `/attendance/` (`assets/attendance.js`, staff) and `/attend/<link>` (`assets/attend.js`, voters), with `ui.js` (the helpers, `VL.el` makes every value a text node and `VL.api` sends `x-att: 1`), `steps.js`, `i18n.js`, `app.css`, `_headers` (the policy), `_redirects`, `_routes.json` and `version.json` (the release notes, served at `/version.json`). `functions/api/[[path]].ts` is the Pages entry, `dev.ts` the local test-mode server, `scripts/build-pages.ts` the copy to `dist/`. A list from an uploaded sheet is always labelled "Uploaded by the Organizer, not verified by a Voter List" (the server's `source` field decides, `listSource` on `/attend/me`). The "Make the list" button stays off until the preview of the same input has passed. There is no Terms page, so no link to one. Tests: `test/page-dom.ts` runs the REAL scripts on a fake document (setting `innerHTML` throws) with the real router behind `fetch`; `test/page-run.ts` is the older fake page of the ported tests. Search an audit line through `test/audit-text.ts` (`entryText`), never the whole signed line (its signature is random text).
+
 ## Open
-- Routes exist for sign-in, the team, the snapshot import (A6), sessions, marks, the sheet and the public counts (A7), and the template and the sheet upload (A8) (`src/router.ts`); no screen, no Hindi, no cached public count, no erase route and no audit export route yet (A9 to A12).
+- Routes exist for sign-in, the team, the snapshot import (A6), sessions, marks, the sheet and the public counts (A7), and the template and the sheet upload (A8) (`src/router.ts`); the two pages (A9); no Hindi, no cached public count, no erase route and no audit export route yet (A10 to A12), and no screen for inviting co-organizers.
 - The library is a research tool, not legal advice; check the values you pass against your own rules (README).
 
 ## Test
