@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0 A2: skeleton and vendored files (not released; release date blank)
+
+- Package renamed `attendance` (was `attendance-quorum`); version 0.7.0. Public behaviour of `src/*.ts` unchanged; the existing 144 tests still pass.
+- `src/vendor/`: `canonical`, `crypto`, `masking`, `log`, `zip` copied from voter-list branch `split-source` (commit in `VENDOR.lock`). `crypto.ts` key label and `log.ts` domain strings now say `attendance/...` (new audit chain); `log.ts` also builds its `scanPublic` options without an undefined `allow` (this repo type-checks with `exactOptionalPropertyTypes`; same behaviour). `canonical`, `masking`, `zip` are byte for byte the source. See `src/vendor/VENDORED.md`.
+- `VENDOR.lock` with the source commit and a sha256 per file; `scripts/check-vendor.ts` fails on drift, a missing file or an unlisted file.
+- `scripts/check-no-cross-imports.ts` fails on any import that leaves the repo, is a URL or absolute path, names voter-list, or is not a built-in or declared package.
+- `scripts/check-emails.ts` with `scripts/email-allowlist.txt` fails on any e-mail address outside the allow-list (decision D10).
+- CI runs all three; `bun run check` runs them locally. `SECURITY.md`; `.gitignore` gains `*.snapshot.json` and `.dev.vars`; `bunfig.toml`; `.gitattributes` (LF for vendored files); `tsconfig` also covers `scripts/` and adds the `DOM` lib (the vendored crypto uses Web Crypto types).
+- `test/vendor.test.ts`: 13 pure tests that import only vendored files. voter-list had none (its `pure.test.ts` mixes vendored files with importer, csv and xlsx), so these are new, not copied.
+
+
 ## 0.6.1 audit follow-ups of AT-3 (not released; release date blank)
 
 - **Record binds who was counted:** two different confirmed proxies of equal weight used to give the same hash. `working` now has `countedHash` (sha256 of the exact counted people and each counted principal with the holder it was counted for, each e-mail ID hashed; no address in the record; order does not matter), `countedOwn` and `countedProxies`. README says these hashes can be guessed for small lists and are personal data.

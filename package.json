@@ -1,6 +1,6 @@
 {
-  "name": "attendance-quorum",
-  "version": "0.6.1",
+  "name": "attendance",
+  "version": "0.7.0",
   "description": "AT-2 quorum service and AT-3 proxy-aware check-in: pure TypeScript libraries that work from an eligibility snapshot. Research tool, not legal advice.",
   "private": true,
   "type": "module",
@@ -8,7 +8,11 @@
   "main": "src/index.ts",
   "scripts": {
     "test": "bun test ./test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:vendor": "bun scripts/check-vendor.ts",
+    "check:imports": "bun scripts/check-no-cross-imports.ts",
+    "check:emails": "bun scripts/check-emails.ts",
+    "check": "bun run check:vendor && bun run check:imports && bun run check:emails"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",

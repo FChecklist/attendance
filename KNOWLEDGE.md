@@ -1,6 +1,6 @@
 # KNOWLEDGE: attendance (Townhall Records)
 
-Version at the time of writing: 0.6.1 (see version.json; release date blank).
+Version at the time of writing: 0.7.0 (see version.json; release date blank).
 
 ## What it is
 A pure TypeScript library, with no route, storage or screen. Nothing here is deployed.

@@ -1,0 +1,16 @@
+# Allow-list for scripts/check-emails.ts (decision D10).
+# One entry per line. "domain:x" allows any address at x and at its sub-domains.
+# "suffix:.x" allows any domain ending in .x. "address:a@b" allows that exact address.
+# Nothing here may be a real person's address.
+domain:example.com
+domain:example.org
+domain:example.net
+domain:users.noreply.github.com
+suffix:.example
+suffix:.invalid
+suffix:.test
+# made-up addresses used by existing tests
+address:a@b.com
+address:o@x.com
+# names a tool, not a person (Co-Authored-By lines)
+address:noreply@anthropic.com
