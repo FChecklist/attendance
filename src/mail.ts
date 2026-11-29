@@ -1,6 +1,6 @@
 // A6: the mail outbox and the one place that hands a message to a provider. Trimmed from voter-list src/auth.ts (sendMail, deliver, mailPools, fromHeader).
 // Differences from the source: no default sender (MAIL_FROM must be set, so no address of ours is baked into the code), a row can carry list_id (a member's code mail
-// is tied to its list so the Organizer erase removes it), the daily pools are two (staff, members) with a per-place and a per-list share (B4) and the per-list "newcomer" rule is gone (a member must already be on the list).
+// is tied to its list so the Organizer erase removes it), the daily pools are two (staff, members) with a per-place share (counted in MAILS) and a per-list share, all settings (B4, B5) and the per-list "newcomer" rule is gone (a member must already be on the list).
 // NOTHING IS SENT unless the secrets for a provider AND MAIL_FROM are set. TEST_MODE (only when `testMode(env)` agrees: src/mode.ts) queues the row and sends nothing.
 import { HttpError } from "./errors";
 import type { Env } from "./db";
@@ -9,21 +9,29 @@ import { testMode } from "./mode";
 export type MailKind = "otp-staff" | "otp-member";
 const MEMBER_KINDS: MailKind[] = ["otp-member"];
 
-/** Two pools a day: members (everything minus the staff reserve) and staff (sign-in codes). Neither can use the other's. */
+/** A whole-number setting: unset, blank, junk or below `min` = the default. */
+export const numSetting = (v: string | undefined, d: number, min = 0): number => { const n = v === undefined || String(v).trim() === "" ? d : Number(v); return Number.isFinite(n) && n >= min ? Math.floor(n) : d; };
+export const MAIL_PLACE_STAFF_DAY = 8;       // default: mails a day one place may cause from the staff pool (with the default pool of 20, 3 places use it up: 8 + 8 + 4)
+export const OTP_IP_HOUR = 150;              // default: code requests an hour from one place, for any addresses (a hall of 100 fits)
+export const VERIFY_IP_HOUR = 400;           // default: code checks an hour from one place (a hall of 100 with typos fits)
+
+/**
+ * Two pools a day: members (everything minus the staff reserve) and staff (sign-in codes). Neither can use the other's. Every limit is a setting with a checked default (BOSS decision, B5):
+ * MAIL_DAILY_CAP 80, MAIL_STAFF_RESERVE 20, MAIL_PLACE_MEMBER_DAY (default HALF the members' pool: 30), MAIL_PLACE_STAFF_DAY 8, MAIL_LIST_DAY (default the whole members' pool; never above it),
+ * OTP_IP_HOUR 150, VERIFY_IP_HOUR 400. A place's share counts MAILS (see startCode), not requests.
+ */
 export function mailPools(env: Env) {
-  const num = (v: string | undefined, d: number) => { const n = v === undefined || String(v).trim() === "" ? d : Number(v); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : d; };   // a mistyped setting falls back to the default
-  const cap = num(env.MAIL_DAILY_CAP, 80);
-  const staff = cap <= 1 ? cap : Math.min(Math.floor(cap / 2), num(env.MAIL_STAFF_RESERVE, 20));   // the staff reserve never takes more than half of the day
+  const cap = numSetting(env.MAIL_DAILY_CAP, 80);
+  const staff = cap <= 1 ? cap : Math.min(Math.floor(cap / 2), numSetting(env.MAIL_STAFF_RESERVE, 20));   // the staff reserve never takes more than half of the day
   const members = Math.max(0, cap - staff);
-  // B4: a PLACE (keyed hash of the caller's IP) may cause only a few mails a day from each pool, and ONE LIST at most a third of the members' pool.
-  return { cap, staff, members, placeStaff: num(env.MAIL_PLACE_STAFF_DAY, MAIL_PLACE_STAFF_DAY), placeMembers: num(env.MAIL_PLACE_MEMBER_DAY, MAIL_PLACE_MEMBER_DAY), perList: members > 0 ? Math.max(1, Math.floor(members / 3)) : 0 };
+  const placeMembers = numSetting(env.MAIL_PLACE_MEMBER_DAY, Math.max(1, Math.floor(members / 2)));
+  const perList = members > 0 ? Math.min(members, Math.max(1, numSetting(env.MAIL_LIST_DAY, members))) : 0;
+  return { cap, staff, members, placeStaff: numSetting(env.MAIL_PLACE_STAFF_DAY, MAIL_PLACE_STAFF_DAY), placeMembers, perList, otpIpHour: numSetting(env.OTP_IP_HOUR, OTP_IP_HOUR, 1), verifyIpHour: numSetting(env.VERIFY_IP_HOUR, VERIFY_IP_HOUR, 1) };
 }
-export const MAIL_PLACE_STAFF_DAY = 4;     // mails a day one place may cause from the staff pool (default 20: it takes 5 places to use it up)
-export const MAIL_PLACE_MEMBER_DAY = 10;   // ... from the members' pool (default 60: it takes 6 places)
 
 /**
  * Is there room today for one more code mail of this kind (and, for a member, for this list)? Read-only, and it looks at no address, so asked BEFORE the known check
- * it gives the same answer for a known and an unknown address. "list" = the list's share (a third of the members' pool) is used up; "pool" = the day's pool is used up.
+ * it gives the same answer for a known and an unknown address. "list" = the list's share (MAIL_LIST_DAY, default the whole pool) is used up; "pool" = the day's pool is used up.
  */
 export async function mailRoom(env: Env, kind: MailKind, listId: string | null, now: number): Promise<"ok" | "pool" | "list"> {
   const p = mailPools(env), member = MEMBER_KINDS.includes(kind), dayStart = now - (now % 86_400_000);
@@ -87,7 +95,7 @@ export async function sendMail(env: Env, to: string, subject: string, body: stri
     return;
   }
   // The slot is claimed and counted in ONE statement, so a burst of requests cannot overshoot the day's allowance (a row stays 'queued' until the provider answers).
-  // B4: a member's mail also counts against its LIST's share (a third of the members' pool), in the same statement.
+  // B4: a member's mail also counts against its LIST's share, in the same statement.
   const live = "(status = 'sent' OR (status = 'queued' AND created_at >= ?)) AND created_at >= ? AND kind " + (member ? "IN" : "NOT IN") + " (" + KL + ")";
   const claim = await env.DB.prepare("INSERT INTO mail_outbox (to_addr, subject, body, kind, status, created_at, list_id) SELECT ?, ?, ?, ?, 'queued', ?, ? WHERE (SELECT COUNT(*) FROM mail_outbox WHERE " + live + ") < ? AND (? IS NULL OR (SELECT COUNT(*) FROM mail_outbox WHERE " + live + " AND list_id = ?) < ?)")
     .bind(to, subj, text, kind, now, listId, now - 600_000, dayStart, limit, member ? listId : null, now - 600_000, dayStart, listId, p.perList).run();   // a claim nobody answered for 10 minutes stops counting

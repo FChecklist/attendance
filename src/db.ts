@@ -44,9 +44,14 @@ export interface Env {
   MAIL_DAILY_CAP?: string;
   /** Mails a day kept back for staff (sign-in codes and invitations). Default 20. */
   MAIL_STAFF_RESERVE?: string;
-  /** Mails a day one place may cause from the staff pool / from the members pool (sign-in codes). Defaults 4 and 10. */
+  /** Mails a day one place (network) may cause from the staff pool / from the members pool. Defaults 8 and HALF the members' pool (30). Counts mails, not requests. */
   MAIL_PLACE_STAFF_DAY?: string;
   MAIL_PLACE_MEMBER_DAY?: string;
+  /** Mails a day one list may use from the members' pool. Default and ceiling: the whole members' pool. */
+  MAIL_LIST_DAY?: string;
+  /** Code requests (any address) and code checks an hour from one place. Defaults 150 and 400. */
+  OTP_IP_HOUR?: string;
+  VERIFY_IP_HOUR?: string;
 }
 
 export const uid = (prefix: string) => `${prefix}_${[...globalThis.crypto.getRandomValues(new Uint8Array(9))].map((b) => b.toString(16).padStart(2, "0")).join("")}`;

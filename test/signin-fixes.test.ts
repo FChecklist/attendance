@@ -147,11 +147,11 @@ describe("N3: the address character rule of the source (letters, digits and . _ 
 });
 
 describe("N5: the verify-ip limit and the content-length precheck are tested", () => {
-  test("one place may make 200 verify requests an hour, then 429 for every address; another place and the next hour are open", async () => {
+  test("one place may make 400 verify requests an hour (default; B5), then 429 for every address; another place and the next hour are open", async () => {
     const w = await makeWorld("live");
     let first429 = -1, last = 0;
-    for (let i = 0; i < 205; i++) { last = (await from(w, "/api/auth/verify", "8.8.8.8", `p${i}@sample.example`, "123456")).status; if (last === 429 && first429 < 0) first429 = i; }
-    expect(first429).toBe(200); expect(last).toBe(429);
+    for (let i = 0; i < 405; i++) { last = (await from(w, "/api/auth/verify", "8.8.8.8", `p${i}@sample.example`, "123456")).status; if (last === 429 && first429 < 0) first429 = i; }
+    expect(first429).toBe(400); expect(last).toBe(429);
     expect((await from(w, "/api/auth/verify", "8.8.4.4", ORG, "123456")).status).toBe(401);
     w.clock.now += 3_600_001;
     expect((await from(w, "/api/auth/verify", "8.8.8.8", ORG, "123456")).status).toBe(401);

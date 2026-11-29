@@ -8,7 +8,7 @@
 //   * Member sign-in (a voter, per list link) is for people on the NEWEST snapshot of that list only (att_people.email_id of the highest att_snapshots.seq). A person a newer file left out gets no code, cannot use one and loses their member session. Nobody else gets a code or a mail, with the same answer, so the list cannot be read through this door.
 //   * Rate-limit keys never hold an address (the database refuses it): they hold the private code of the address (HMAC with the PEPPER) and a keyed hash of the IP.
 //   * The code is an HMAC of address, purpose, list and code (PEPPER); expires in 10 minutes; 20 wrong tries in total kill it, and one place may use only 4 of them (per code) and 8 an hour per address; one use only. Only WRONG tries are counted, atomically, and a right code gives its counts back.
-//   * Code REQUESTS are counted per address AND place (4 an hour, 8 a day there), so one stranger at one place cannot use up the person's REQUESTS (the daily MAIL pools are a separate limit: see mailRoom in src/mail.ts; 503 mail_capped when empty, 429 for a place over its share, both decided before the address is looked up). The only limit per address that all places share is a CEILING against mail bombing: 15 codes an hour and 30 a day.
+//   * Code REQUESTS are counted per address AND place (4 an hour, 8 a day there), so one stranger at one place cannot use up the person's REQUESTS (the daily MAIL pools are a separate limit: see mailRoom in src/mail.ts; 503 mail_capped when empty, 429 for a place over its MAIL share, both decided before the address is looked up; the place's share is taken only when a mail is really made and given back when it is not sent). The only limit per address that all places share is a CEILING against mail bombing: 15 codes an hour and 30 a day.
 //     Anyone who reaches it from 4 or more places can still make the person wait: that is documented (SECURITY.md), not hidden. A new request never makes a live code stop working: ALL live codes of the address are checked (the ceiling bounds how many there are).
 //   * The cookie names are `att` (staff) and `attm` (member): Voter List's `vl` and `vlm` are never read. Sessions are stored as sha256(PEPPER|token), never the token.
 //   * Member mail carries list_id. Nothing is written for an erased list (the database refuses it too: migrations/0001_core.sql).
@@ -110,7 +110,8 @@ export async function startCode(env: Env, rawEmail: string, purpose: "staff" | "
   if (!testMode(env) && !mailConfigured(env)) throw new HttpError(503, "E-mail is not set up on this server yet.", "mail_not_configured");   // the same for everyone, so it tells nothing
   if (randomInt(20) === 0) { try { await purgeStale(env, now); } catch { /* housekeeping must never turn a sign-in into an error */ } }
   const pid = await pseudonym(env, email);
-  await rateLimit(env, `otp-ip:${await ipKey(env, ip)}`, 60, 3_600_000, now);
+  const pools = mailPools(env);
+  await rateLimit(env, `otp-ip:${await ipKey(env, ip)}`, pools.otpIpHour, 3_600_000, now);
   // per address AND place first, so a place that is over its own limit does not use up the ceiling; the ceiling (all places together) comes last
   const ik = await ipKey(env, ip);
   const tooMany = "Several codes were sent to this e-mail ID already. Please check the inbox (and the spam folder), or try again in an hour.";
@@ -120,16 +121,21 @@ export async function startCode(env: Env, rawEmail: string, purpose: "staff" | "
   await rateLimit(env, `otp-p:${purpose}:${pid}`, MAX_CODES_PER_ADDRESS_HOUR, 3_600_000, now, tooMany);
   await rateLimit(env, `otp-p-day:${purpose}:${pid}`, MAX_CODES_PER_ADDRESS_DAY, 86_400_000, now, tooManyToday);
   // B4: the mail pools are decided HERE, before any look at the address, so the answer is the same for a known and an unknown address. (Test mode sends nothing: no pools.)
+  const placeKey = `mail-place:${purpose}:${ik}`, placeLimit = purpose === "member" ? pools.placeMembers : pools.placeStaff;
+  const placeMsg = "This place has asked for all the sign-in codes it may ask for today. Please try again tomorrow, or from another network.";
   if (!testMode(env)) {
     const room = await mailRoom(env, purpose === "member" ? "otp-member" : "otp-staff", list?.id ?? null, now);
     if (room !== "ok") throw new HttpError(503, "Sign-in codes by e-mail are used up for today. Please try again tomorrow.", "mail_capped");
-    const p = mailPools(env);
-    await rateLimit(env, `mail-place:${purpose}:${ik}`, purpose === "member" ? p.placeMembers : p.placeStaff, 86_400_000, now, "This place has asked for all the sign-in codes it may ask for today. Please try again tomorrow, or from another network.");
+    // B5: the place's share counts MAILS. Here it is only READ (the same for a known and an unknown address); the slot is taken below, only when a mail is really going to be made.
+    const used = (await env.DB.prepare("SELECT COUNT(*) AS n FROM rate_hits WHERE k = ? AND ts > ?").bind(placeKey, now - 86_400_000).first<{ n: number }>())?.n ?? 0;
+    if (used >= placeLimit) throw new HttpError(429, placeMsg, "rate_limited");
   }
   const dummy = async () => { await codeHash(env, email, purpose, list?.id ?? null, "000000"); };   // the same small work whether or not a code is made, so the time tells nothing
   if (list && !(await listLive(env, list.id))) throw erasedError();
   const known = list ? await onList(env, list.id, email) : await knownStaff(env, email);
   if (!known) { await dummy(); return; }
+  // a mail will be made: take the place's slot now (atomic; a race that lost it is treated like an unknown address: same answer, no mail)
+  if (!testMode(env) && !(await claim(env, placeKey, placeLimit, 86_400_000, now))) return;
   const code = String(randomInt(1_000_000)).padStart(6, "0");
   try {
     // earlier live codes stay valid: verifyCode checks ALL live codes of the address (the ceiling above keeps them to 15), so nobody's request can break the real person's code
@@ -143,7 +149,7 @@ export async function startCode(env: Env, rawEmail: string, purpose: "staff" | "
       await sendMail(env, email, `Code for ${where}: ${code}`,
         `The six-digit code for ${where} is ${code}.\n\nIt works for 10 minutes. If you did not ask for it, you can ignore this message; nothing happens until the code is used.\n\nAttendance`,
         purpose === "member" ? "otp-member" : "otp-staff", list?.id ?? null, now);
-    } catch { /* not delivered; the outbox row says why */ }
+    } catch { if (!testMode(env)) { try { await refund(env, placeKey, now).run(); } catch { /* the slot stays used */ } } /* not delivered (capped or failed): the slot goes back; the outbox row says why */ }
   };
   if (env.waitUntil) env.waitUntil(send()); else await send();
 }
@@ -154,7 +160,7 @@ export async function verifyCode(env: Env, rawEmail: string, rawCode: string, pu
   const email = addressOf(rawEmail);
   const code = String(rawCode ?? "").replace(/\s/g, "");
   const ik = await ipKey(env, ip);
-  await rateLimit(env, `verify-ip:${ik}`, 200, 3_600_000, now);
+  await rateLimit(env, `verify-ip:${ik}`, mailPools(env).verifyIpHour, 3_600_000, now);
   if (!email) throw bad;
   const pid = await pseudonym(env, email);
   // Only WRONG tries are counted, and per place and address (a stranger at one place cannot use up another place's tries). What is shared by all places is only each code's total of 10 wrong tries.

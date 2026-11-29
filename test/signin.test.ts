@@ -182,9 +182,9 @@ describe("codes, attempts and rate limits", () => {
     for (const { k } of rowsOf(w, "SELECT DISTINCT k FROM rate_hits")) { expect(k).not.toContain("@"); expect(k).not.toContain("sample"); expect(k).not.toMatch(/\b10\.0\.|203\.0|local/); }
     expect(count(w, "SELECT count(*) n FROM rate_hits")).toBeGreaterThan(0);
   });
-  test("one place may ask for at most 60 codes an hour, for any addresses", async () => {
+  test("one place may ask for at most 150 codes an hour (default; B5), for any addresses", async () => {
     const w = await makeWorld("live");
-    let last = 0; for (let i = 0; i < 62; i++) last = (await w.call("POST", "/api/auth/start", { email: `person${i}@sample.example` }, undefined, { "cf-connecting-ip": "198.51.100.7" })).status;
+    let last = 0; for (let i = 0; i < 152; i++) last = (await w.call("POST", "/api/auth/start", { email: `person${i}@sample.example` }, undefined, { "cf-connecting-ip": "198.51.100.7" })).status;
     expect(last).toBe(429);
   });
   test("the database refuses a rate-limit key with an address (the schema rule is still in force)", async () => {

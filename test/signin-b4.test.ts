@@ -1,3 +1,4 @@
+// NOTE (fourth round, B5): the defaults changed (place share 30 members / 8 staff, list share = the whole members' pool, counted in MAILS). The assertions below that named the old 10 / 4 / a third (20) now name the new numbers or set the old ones explicitly; each is listed in CHANGELOG.
 // A6 third fix round (audit of 750c0c0), B4: the daily mail pools (staff 20, members 60 by default) are shared by the whole service, so one place could drain them and a capped mail was silent.
 // Now: each place has a small share of each pool a day (staff 4, members 10), each list may use at most a third of the members' pool (20), and when the pool or the list share is used up the
 // answer says so (503 mail_capped) BEFORE the address is looked up, so it is the same for known and unknown addresses. A place over its share is refused (429) and takes nothing from the pool.
@@ -14,26 +15,27 @@ const voters = (n: number) => Array.from({ length: n }, (_, i) => ({ ...PEOPLE[0
 const staffNames = (n: number) => Array.from({ length: n }, (_, i) => `s${i}@sample.example`);
 
 describe("B4: one place cannot drain the daily mail pools, and a capped mail is said, not silent", () => {
-  test("members: one place gets at most 10 mails a day from a list of 40 voters; the 11th is 429 and a voter at another place still gets a mail", async () => {
+  test("members: one place gets at most 30 mails a day from a list of 40 voters; the 31st is 429 and a voter at another place still gets a mail", async () => {
     const w = await makeWorld("live");
     const { slug } = await w.makeList({ people: voters(40) }); sent.length = 0; w.raw.query("DELETE FROM mail_outbox").run();
     const st: number[] = [];
-    for (let i = 0; i < 14; i++) st.push((await at(w, `/api/v/${slug}/start`, place(1), `v${i}@sample.example`)).status);
-    expect(st.filter((s) => s === 200).length).toBe(10);
-    expect(st.slice(10)).toEqual([429, 429, 429, 429]);
-    expect(sent.length).toBe(10);
-    expect((await at(w, `/api/v/${slug}/start`, place(2), "v30@sample.example")).status).toBe(200);
-    expect(sent.length).toBe(11);
+    for (let i = 0; i < 34; i++) st.push((await at(w, `/api/v/${slug}/start`, place(1), `v${i}@sample.example`)).status);
+    expect(st.filter((s) => s === 200).length).toBe(30);
+    expect(st.slice(30)).toEqual([429, 429, 429, 429]);
+    expect(sent.length).toBe(30);
+    expect((await at(w, `/api/v/${slug}/start`, place(2), "v35@sample.example")).status).toBe(200);
+    expect(sent.length).toBe(31);
   });
-  test("staff: one place gets at most 4 mails a day over several Organizer addresses", async () => {
+  test("staff: one place gets at most 8 mails a day over several Organizer addresses", async () => {
     const w = await makeWorld("live", { ORGANIZERS: staffNames(8).join(",") });
     const st: number[] = [];
     for (let i = 0; i < 8; i++) st.push((await at(w, "/api/auth/start", place(1), staffNames(8)[i]!)).status);
-    expect(st.filter((s) => s === 200).length).toBe(4);
-    expect(sent.length).toBe(4);
+    expect(st.filter((s) => s === 200).length).toBe(8);
+    expect(sent.length).toBe(8);
+    expect((await at(w, "/api/auth/start", place(1), "nobody@sample.example")).status).toBe(429);
   });
-  test("staff pool: five places use up the 20; the next place is told 503 mail_capped, and the answer is the same for a known and an unknown address", async () => {
-    const w = await makeWorld("live", { ORGANIZERS: staffNames(30).join(",") });
+  test("staff pool: five places of 4 use up the 20 (default place share 8; set to 4 here); the next place is told 503 mail_capped, and the answer is the same for a known and an unknown address", async () => {
+    const w = await makeWorld("live", { ORGANIZERS: staffNames(30).join(","), MAIL_PLACE_STAFF_DAY: "4" });
     for (let p = 0; p < 5; p++) for (let i = 0; i < 4; i++) expect((await at(w, "/api/auth/start", place(p), staffNames(30)[p * 4 + i]!)).status).toBe(200);
     expect(sent.length).toBe(20);
     const known = await at(w, "/api/auth/start", place(50), staffNames(30)[25]!);
@@ -57,7 +59,7 @@ describe("B4: one place cannot drain the daily mail pools, and a capped mail is 
     expect(sent.length).toBe(6);
   });
   test("a place over its share takes nothing from the pool and its extra requests are refused the same way for known and unknown addresses", async () => {
-    const w = await makeWorld("live", { ORGANIZERS: staffNames(10).join(",") });
+    const w = await makeWorld("live", { ORGANIZERS: staffNames(10).join(","), MAIL_PLACE_STAFF_DAY: "4" });
     for (let i = 0; i < 4; i++) await at(w, "/api/auth/start", place(1), staffNames(10)[i]!);
     const before = count(w, "SELECT count(*) n FROM mail_outbox");
     const known = await at(w, "/api/auth/start", place(1), staffNames(10)[5]!);
@@ -75,17 +77,17 @@ describe("B4: one place cannot drain the daily mail pools, and a capped mail is 
     expect((await at(w, `/api/v/${slug}/start`, place(99), "asha@sample.example")).status).toBe(200);
     expect(sent.length).toBe(2);
   });
-  test("the place share counts the same for known and unknown addresses (the 11th request is 429 whichever kind it is)", async () => {
+  test("the place share counts MAILS (B5): 30 known voters use it, 30 unknown addresses do not use any of it", async () => {
     const w = await makeWorld("live");
     const { slug } = await w.makeList({ people: voters(40) });
-    for (const [k, name] of ["known", "unknown"].entries()) {
-      const ip = place(60 + k); const st: number[] = [];
-      for (let i = 0; i < 12; i++) st.push((await at(w, `/api/v/${slug}/start`, ip, name === "known" ? `v${i}@sample.example` : `u${i}@sample.example`)).status);
-      expect(st).toEqual([200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 429, 429]);
-    }
+    const known: number[] = [], unknown: number[] = [];
+    for (let i = 0; i < 32; i++) known.push((await at(w, `/api/v/${slug}/start`, place(60), `v${i}@sample.example`)).status);
+    for (let i = 0; i < 32; i++) unknown.push((await at(w, `/api/v/${slug}/start`, place(61), `u${i}@sample.example`)).status);
+    expect(known).toEqual([...Array(30).fill(200), 429, 429]);
+    expect(unknown.every((x) => x === 200)).toBe(true);
   });
-  test("per-list share: one list may use at most 20 of the members' 60; another list still gets its mails", async () => {
-    const w = await makeWorld("live");
+  test("per-list share (MAIL_LIST_DAY=20 set here; the default is the whole pool): one list may use at most 20 of the members' 60; another list still gets its mails", async () => {
+    const w = await makeWorld("live", { MAIL_LIST_DAY: "20" });
     const a = await w.makeList({ people: voters(40) });
     const b = await w.makeList({ listId: "soc_made_up_0002", frozenList: { id: "pub_made_up_0002", seq: 1, fingerprint: "2".repeat(64), cutoffAt: 1796104800000, auditSeq: 7 }, people: [{ ...PEOPLE[0]!, emailId: "other@sample.example" }] });
     sent.length = 0; w.raw.query("DELETE FROM mail_outbox").run();
@@ -97,8 +99,8 @@ describe("B4: one place cannot drain the daily mail pools, and a capped mail is 
     expect((await at(w, `/api/v/${b.slug}/start`, place(4), "other@sample.example")).status).toBe(200);   // the other list is not hurt
     expect(sent.length).toBe(21);
   });
-  test("the atomic claim in sendMail also holds the list's share (a race past the read-only check cannot overshoot it)", async () => {
-    const w = await makeWorld("live");
+  test("the atomic claim in sendMail also holds the list's share (MAIL_LIST_DAY=20 here; a race past the read-only check cannot overshoot it)", async () => {
+    const w = await makeWorld("live", { MAIL_LIST_DAY: "20" });
     const { listId } = await w.makeList({ people: voters(40) }); w.raw.query("DELETE FROM mail_outbox").run();
     for (let i = 0; i < 20; i++) await sendMail(w.env, `v${i}@sample.example`, "s", "b", "otp-member", listId, w.clock.now);
     await expect(sendMail(w.env, "v21@sample.example", "s", "b", "otp-member", listId, w.clock.now)).rejects.toMatchObject({ status: 503, code: "mail_capped" });
@@ -106,14 +108,14 @@ describe("B4: one place cannot drain the daily mail pools, and a capped mail is 
     expect(count(w, "SELECT count(*) n FROM mail_outbox WHERE status = 'sent'")).toBe(20);
   });
   test("the next day's pool is new", async () => {
-    const w = await makeWorld("live", { ORGANIZERS: staffNames(30).join(",") });
+    const w = await makeWorld("live", { ORGANIZERS: staffNames(30).join(","), MAIL_PLACE_STAFF_DAY: "4" });
     for (let p = 0; p < 5; p++) for (let i = 0; i < 4; i++) await at(w, "/api/auth/start", place(p), staffNames(30)[p * 4 + i]!);
     expect((await at(w, "/api/auth/start", place(70), ORG)).status).toBe(503);
     w.clock.now += 86_400_000;
     expect((await at(w, "/api/auth/start", place(70), staffNames(30)[0]!)).status).toBe(200);
   });
   test("verifying is not affected by the pools: a person who already holds a code can sign in when the pool is empty", async () => {
-    const w = await makeWorld("live", { ORGANIZERS: staffNames(30).join(",") });
+    const w = await makeWorld("live", { ORGANIZERS: staffNames(30).join(","), MAIL_PLACE_STAFF_DAY: "4" });
     expect((await at(w, "/api/auth/start", place(0), staffNames(30)[0]!)).status).toBe(200);
     const mine = w.code(staffNames(30)[0]!);
     for (let p = 1; p < 6; p++) for (let i = 0; i < 4; i++) await at(w, "/api/auth/start", place(p), staffNames(30)[p * 4 + i]!);
