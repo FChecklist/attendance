@@ -2,6 +2,7 @@
 -- Roles are the three-role subset of PLAN-AT1 2a without the voter: organizer (setup, close, full view, export, co-organizers) and
 -- co-organizer (mark, limited view). The Hosts of a Voter List list are not visible here; the Organizer invites co-organizers again (D4).
 -- (from voter-list 0001 `memberships`; society_id -> list_id, role 'officer' -> 'co-organizer', invited_by is a private code, not an e-mail ID.)
+-- Foreign keys must be ON for the connection (src/db-sqlite.ts sets it; D1 always enforces them). A PRAGMA inside a migration transaction is a no-op in plain SQLite, so this line is a reminder, not the switch.
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE memberships (

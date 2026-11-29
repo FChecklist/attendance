@@ -1,5 +1,6 @@
 // Copied from voter-list src/audit.ts (A4), not vendored. Changes: society -> list (table audit_entries is keyed by list_id); `commit` no longer takes
-// `scanAllow`, so a payload can never carry an allowed e-mail address (the chain holds none, and the table refuses one: migration 0001).
+// `scanAllow`, so a payload can never carry an allowed e-mail address (the chain holds none, and the table refuses one: migration 0001);
+// verifyAudit and verifySegment also compare the ts and type columns with the signed entry (reason `column_mismatch`), which voter-list does not.
 // The signed audit chain. Every state-changing operation commits its data statements and its audit entry in ONE D1 batch, so a change
 // without a log line (or a log line without a change) cannot exist. Concurrent writers collide on the (list_id, seq) primary key and retry.
 //
@@ -70,13 +71,20 @@ export async function commit(env: Env, listId: string, stmts: D1Stmt[], type: st
 }
 
 const PAGE = 1000;
-type Row = { hash: string; sig: string; entry_json: string };
+type Row = { hash: string; sig: string; entry_json: string; ts: number; type: string };
 const toSigned = (r: Row): SignedEntry => ({ entry: JSON.parse(r.entry_json), hash: r.hash, sig: r.sig });
+/** The ts and type COLUMNS are copies of what the signed entry says; a row whose columns differ was changed behind the chain's back. */
+const columnProblems = (rs: Row[]) => rs.filter((r) => { const e = JSON.parse(r.entry_json) as { ts: number; type: string }; return e.ts !== r.ts || e.type !== r.type; })
+  .map((r) => ({ seq: (JSON.parse(r.entry_json) as { seq: number }).seq, reason: "column_mismatch" as const }));
+
+async function auditRows(env: Env, listId: string, opts: { from?: number; limit?: number } = {}): Promise<Row[]> {
+  const rs = await env.DB.prepare("SELECT hash, sig, entry_json, ts, type FROM audit_entries WHERE list_id = ? AND seq >= ? ORDER BY seq ASC LIMIT ?").bind(listId, opts.from ?? 1, Math.min(Math.max(1, opts.limit ?? PAGE), 2000)).all<Row>();
+  return rs.results;
+}
 
 /** One page of the chain (at most 2000 entries), starting at `from`. */
 export async function auditEntries(env: Env, listId: string, opts: { from?: number; limit?: number } = {}): Promise<SignedEntry[]> {
-  const rs = await env.DB.prepare("SELECT hash, sig, entry_json FROM audit_entries WHERE list_id = ? AND seq >= ? ORDER BY seq ASC LIMIT ?").bind(listId, opts.from ?? 1, Math.min(Math.max(1, opts.limit ?? PAGE), 2000)).all<Row>();
-  return rs.results.map(toSigned);
+  return (await auditRows(env, listId, opts)).map(toSigned);
 }
 
 /** The whole chain, read page by page. Not capped: an export must be complete or say that it is not. */
@@ -101,10 +109,13 @@ export async function verifyAudit(env: Env, listId: string, expected?: { seq: nu
   let after: { seq: number; hash: string } | undefined;
   let seenExpected: string | null = null;
   for (;;) {
-    const page = await auditEntries(env, listId, { from: (after?.seq ?? 0) + 1, limit: PAGE });
-    if (!page.length) break;
+    const raw = await auditRows(env, listId, { from: (after?.seq ?? 0) + 1, limit: PAGE });
+    if (!raw.length) break;
+    const page = raw.map(toSigned);
     const r = await verifyChain(page, pub, undefined, after);
     if (!r.ok) return { ...r, count: r.count, publicKey: pub };
+    const cols = columnProblems(raw);
+    if (cols.length) return { ok: false, count: after?.seq ?? 0, head: after ?? null, problems: cols, publicKey: pub };
     if (expected) { const hit = page.find((p) => p.entry.seq === expected.seq); if (hit) seenExpected = hit.hash; }
     after = r.head!;
     if (page.length < PAGE) break;
@@ -123,9 +134,11 @@ export async function verifySegment(env: Env, listId: string, from: number, limi
   const start = Math.max(1, Math.floor(from)); const n = Math.min(100, Math.max(1, Math.floor(limit)));
   const prev = start > 1 ? (await auditEntries(env, listId, { from: start - 1, limit: 1 }))[0] : undefined;
   if (start > 1 && !prev) return { ok: false, from: start, to: start, next: null as number | null, problems: [{ seq: start, reason: "truncated" }] };
-  const page = await auditEntries(env, listId, { from: start, limit: n });
+  const raw = await auditRows(env, listId, { from: start, limit: n });
+  const page = raw.map(toSigned);
   if (!page.length) return { ok: true, from: start, to: start - 1, next: null as number | null, problems: [] as unknown[] };
   const r = await verifyChain(page, pub, undefined, prev ? { seq: prev.entry.seq, hash: prev.hash } : undefined);
   const last = page[page.length - 1]!.entry.seq;
-  return { ok: r.ok, from: start, to: last, next: r.ok && page.length === n ? last + 1 : null, problems: r.problems };
+  const problems: unknown[] = [...r.problems, ...columnProblems(raw)];
+  return { ok: r.ok && problems.length === 0, from: start, to: last, next: r.ok && problems.length === 0 && page.length === n ? last + 1 : null, problems };
 }

@@ -4,11 +4,12 @@
 //
 // How this works despite the append-only triggers (migrations/0001_core.sql): marks, people, snapshots and sessions may be deleted only
 // when att_lists.erased_at is set; the first statement sets it, so the deletes after it in the same batch are allowed. The list row stays
-// as a tombstone (its link answers "erased"; its `created_by` private code is blanked), and the audit trail stays: it holds only private
+// as a tombstone (its link answers "erased"; its `created_by` private code, its `name` (free text, may hold a person's name) and `country` are blanked; id, source,
+// source_list_id, verify_slug, tz_offset_min, created_at and erased_at stay, and no later UPDATE of the row is allowed), and the audit trail stays: it holds only private
 // codes, counts, fingerprints and ids, never an e-mail ID or a name.
 //
 // Removed: marks, sessions, people (e-mail IDs, names, mobiles), snapshots, the list's staff (memberships), the list's member sign-ins
-// (sessions, otp_codes), the list's mails, and the sign-in account (users row, staff sessions, staff codes, staff mails) of each staff
+// (sessions, otp_codes), the list's mails (and any mail without list_id addressed to one of its people; address comparison ignores letter case), and the sign-in account (users row, staff sessions, staff codes, staff mails) of each staff
 // member of this list who is staff of no other active list.
 // Not removed, by design: the signed audit trail (pseudonymous, not anonymous: a private code is an HMAC of the e-mail ID with the PEPPER, so
 // someone who holds the pepper and a guess can test it); and the account of a person who still works on another list.
@@ -20,11 +21,13 @@ export function eraseListStatements(env: Env, listId: string, now: number): D1St
   // staff of this list who work on no other active list: their account goes with the list. Must run before `memberships` is emptied.
   const leaving = "SELECT m.email FROM memberships m WHERE m.list_id = ? AND NOT EXISTS (SELECT 1 FROM memberships o WHERE o.email = m.email AND o.list_id <> m.list_id AND o.status = 'active')";
   return [
-    env.DB.prepare("UPDATE att_lists SET erased_at = ?, created_by = '' WHERE id = ? AND erased_at IS NULL").bind(now, listId),
+    env.DB.prepare("UPDATE att_lists SET erased_at = ?, created_by = '', name = 'Erased list', country = '' WHERE id = ? AND erased_at IS NULL").bind(now, listId),
     guardChanged(env, "This list was already erased, or does not exist."),
     env.DB.prepare(`DELETE FROM sessions WHERE kind = 'staff' AND email IN (${leaving})`).bind(listId),
     env.DB.prepare(`DELETE FROM otp_codes WHERE purpose = 'staff' AND email IN (${leaving})`).bind(listId),
-    env.DB.prepare(`DELETE FROM mail_outbox WHERE list_id IS NULL AND to_addr IN (${leaving})`).bind(listId),
+    env.DB.prepare(`DELETE FROM mail_outbox WHERE list_id IS NULL AND lower(to_addr) IN (SELECT lower(l.email) FROM (${leaving}) l)`).bind(listId),
+    // a mail without list_id to a person of this list (a sign-in code the schema could not force to carry list_id): must run before att_people is emptied
+    env.DB.prepare("DELETE FROM mail_outbox WHERE list_id IS NULL AND lower(to_addr) IN (SELECT lower(email_id) FROM att_people WHERE list_id = ?)").bind(listId),
     env.DB.prepare(`DELETE FROM users WHERE email IN (${leaving})`).bind(listId),
     del("att_marks"),
     del("att_sessions"),

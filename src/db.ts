@@ -1,5 +1,5 @@
 // Copied from voter-list src/db.ts (A4), not vendored: this file is Attendance's own. Differences from the source:
-// the payment (PRICE_*, PAY_*), Meetings, Elections and Results keys and `batchChunked` are gone (PLAN-AT1 2a); every other key keeps its meaning.
+// the payment (PRICE_*, PAY_*), Meetings, Elections and Results keys and `batchChunked` are gone (PLAN-AT1 2a); every other key keeps its meaning. `waitUntil` moved, and the comments of SIGNING_KEY, PEPPER, TEST_MODE, CF_*, PERMANENT_HOST_EMAIL, RETENTION_DAYS and MAIL_STAFF_RESERVE were rewritten or shortened (comments only, no behaviour).
 // The slice of Cloudflare D1 this application uses. The real D1 binding satisfies it; src/db-sqlite.ts provides a bun:sqlite stand-in
 // that loads the SAME migrations (so the triggers and constraints under test are the real ones).
 export interface D1Stmt {

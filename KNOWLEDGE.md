@@ -22,7 +22,7 @@ README.md has the full rules and CHANGELOG.md the history.
 `src/vendor/{csv,text,xlsx,importer,model}.ts` read an uploaded sheet the way Voter List does (see `src/vendor/VENDORED.md` and `VENDOR.lock` for every difference). The importer was cut: no Reason, Weight or Dues columns. `src/time.ts` has `localToMs`, `msToLocal`, `noContactDetails`. Nothing calls them yet (A8 does).
 
 ## Schema (A4)
-`migrations/0001_core.sql`, `0002_memberships.sql`, `MIGRATION-MAP.md`. Own database: no table, key or cookie is shared with voter-list. Marks, people, snapshots and sessions are append-only; they can be deleted only after `att_lists.erased_at` is set (the Organizer erase, `src/erase.ts`); an erased list takes no new rows. The audit trail is never deleted and holds only private codes, counts and ids (the table refuses an '@'). `src/db.ts`, `src/db-sqlite.ts`, `src/audit.ts` are copies, not vendored (no entry in VENDOR.lock). Nothing fills the tables yet (A5, A8).
+`migrations/0001_core.sql`, `0002_memberships.sql`, `MIGRATION-MAP.md`. Own database: no table, key or cookie is shared with voter-list. Marks, people, snapshots and sessions are append-only (also against INSERT OR REPLACE: a `trg_*_no_replace` trigger per table, because `recursive_triggers` is OFF); they can be deleted only after `att_lists.erased_at` is set (the Organizer erase, `src/erase.ts`); an erased list takes no new rows. The audit trail is never deleted and holds only private codes, counts and ids (the table refuses an '@'). `src/db.ts`, `src/db-sqlite.ts`, `src/audit.ts` are copies, not vendored (no entry in VENDOR.lock). Nothing fills the tables yet (A5, A8).
 
 ## Open
 - No route or screen (README and CHANGELOG).

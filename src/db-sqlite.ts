@@ -1,4 +1,4 @@
-// Copied from voter-list src/db-sqlite.ts (A4), not vendored. The code below is the source file unchanged; only these two header lines are new.
+// Copied from voter-list src/db-sqlite.ts (A4), not vendored. The code below is the source file unchanged; only these header lines are new or reworded (the comment line below, `local development and tests`, replaces `local development, seed script, tests`).
 // bun:sqlite stand-in for D1 (local development and tests). Never imported by the Worker.
 import { Database } from "bun:sqlite";
 import { readdirSync, readFileSync } from "node:fs";

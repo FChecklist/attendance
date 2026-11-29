@@ -8,8 +8,13 @@
 --   * rows can be DELETED only when their list has been erased (att_lists.erased_at is set first, in the same batch). That is how the
 --     Organizer erase (decision D6) works despite the append-only triggers; see src/erase.ts. An erased list accepts no new rows.
 --   * the audit trail and the rate-limit keys hold no e-mail address (triggers below); names are kept out by what the code writes
+--   * INSERT OR REPLACE and UPDATE OR REPLACE cannot get round any of this. SQLite runs the DELETE triggers of a row removed by REPLACE
+--     only when PRAGMA recursive_triggers is ON, and it is OFF in bun:sqlite and in D1. So every guarded table has a BEFORE INSERT trigger
+--     (trg_*_no_replace) that refuses a row that would conflict on ANY of its unique constraints, and UPDATEs are refused or limited by
+--     BEFORE UPDATE triggers, which do fire. A plain duplicate INSERT gets the same refusal, worded like SQLite's own UNIQUE error.
 --   * timestamps are integer milliseconds since the epoch (UTC); 'as_of' is 'YYYY-MM-DD' text
 --   * no payment table: Attendance takes no payment
+-- Foreign keys must be ON for the connection (src/db-sqlite.ts sets it; D1 always enforces them). A PRAGMA inside a migration transaction is a no-op in plain SQLite, so this line is a reminder, not the switch.
 PRAGMA foreign_keys = ON;
 
 -- ----------------------------------------------------------------------------------------------------------- sign-in
@@ -26,6 +31,7 @@ CREATE TABLE users (
 -- One row per list Attendance works on. source 'snapshot': made from a signed Voter List snapshot. source 'upload': made from a sheet
 -- the Organizer uploaded (no snapshot, no fingerprint: the pages say "uploaded by the Organizer, not verified by a Voter List").
 -- The row is never deleted: an erased list keeps this row as a tombstone (so its link can answer "erased" and its audit chain still has a parent).
+-- The erase blanks the free text of the row (name, country, created_by); id, source, source_list_id, verify_slug, tz_offset_min, created_at and erased_at stay.
 CREATE TABLE att_lists (
   id             TEXT PRIMARY KEY,
   name           TEXT NOT NULL CHECK (length(name) BETWEEN 2 AND 120),
@@ -43,12 +49,18 @@ CREATE TABLE att_lists (
 CREATE UNIQUE INDEX ux_att_lists_source_list ON att_lists(source_list_id) WHERE source_list_id IS NOT NULL;
 
 -- A list is never deleted, an erase is final, and what names the list does not change.
+-- (REPLACE guard: id, verify_slug and source_list_id are the unique constraints of this table; UNIQUE (id, source) is covered by id.)
+CREATE TRIGGER trg_att_lists_no_replace BEFORE INSERT ON att_lists
+WHEN EXISTS (SELECT 1 FROM att_lists WHERE id = NEW.id)
+  OR EXISTS (SELECT 1 FROM att_lists WHERE verify_slug = NEW.verify_slug)
+  OR (NEW.source_list_id IS NOT NULL AND EXISTS (SELECT 1 FROM att_lists WHERE source_list_id = NEW.source_list_id))
+BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: att_lists.id, att_lists.verify_slug or att_lists.source_list_id'); END;
 CREATE TRIGGER trg_att_lists_no_delete BEFORE DELETE ON att_lists
 BEGIN SELECT RAISE(ABORT, 'a list is never deleted, only erased'); END;
 CREATE TRIGGER trg_att_lists_fixed BEFORE UPDATE ON att_lists
 WHEN NEW.id <> OLD.id OR NEW.source <> OLD.source OR NEW.source_list_id IS NOT OLD.source_list_id OR NEW.verify_slug <> OLD.verify_slug
-  OR (OLD.erased_at IS NOT NULL AND NEW.erased_at IS NOT OLD.erased_at)
-BEGIN SELECT RAISE(ABORT, 'a list keeps its identity, and an erased list stays erased'); END;
+  OR OLD.erased_at IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'a list keeps its identity, and an erased list stays erased and is not edited any more'); END;
 
 -- kind 'staff': signed in by e-mail code, list_id NULL (the person may work on several lists)
 -- kind 'member': signed in through one list's /attend link; sees only the rows of that e-mail on that list
@@ -88,11 +100,16 @@ CREATE INDEX idx_rate_hits_ts ON rate_hits(ts);                -- for the clean-
 CREATE TRIGGER trg_rate_hits_no_email BEFORE INSERT ON rate_hits
 WHEN instr(NEW.k, '@') > 0
 BEGIN SELECT RAISE(ABORT, 'a rate-limit key must not hold an e-mail address'); END;
+CREATE TRIGGER trg_rate_hits_no_email_upd BEFORE UPDATE ON rate_hits
+WHEN instr(NEW.k, '@') > 0
+BEGIN SELECT RAISE(ABORT, 'a rate-limit key must not hold an e-mail address'); END;
 
 -- list_id is new (voter-list had none): a mail about one list is tied to it, so the erase can remove it. NULL = staff sign-in mail.
+-- The schema cannot force list_id on a member sign-in code mail (kind is free text and the kinds belong to A6). So the erase also removes a
+-- mail with list_id NULL that is addressed to a person of the erased list (src/erase.ts), and A6 must still set list_id.
 CREATE TABLE mail_outbox (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  to_addr    TEXT NOT NULL,
+  to_addr    TEXT NOT NULL COLLATE NOCASE,
   subject    TEXT NOT NULL,
   body       TEXT NOT NULL,
   kind       TEXT NOT NULL,
@@ -106,7 +123,7 @@ CREATE INDEX idx_mail_outbox_list ON mail_outbox(list_id);
 -- One signed hash chain per list (eid = list_id), with Attendance's own SIGNING_KEY and PEPPER. Entries are never changed or deleted,
 -- not even by the erase. They hold private codes (HMAC of the e-mail ID with the PEPPER), counts, fingerprints and ids; never an
 -- e-mail ID, phone number or name. src/vendor/log.ts refuses a payload with a whole e-mail or phone number, and the trigger below
--- is a second line for e-mail. Names are kept out by what the callers write (a test fails if a seeded name reaches the chain).
+-- is a second line for e-mail (in entry_json and in type). verifyAudit in src/audit.ts checks that the ts and type columns equal the signed entry. Names are kept out by what the callers write (a test fails if a seeded name reaches the chain).
 CREATE TABLE audit_entries (
   list_id    TEXT NOT NULL REFERENCES att_lists(id),
   seq        INTEGER NOT NULL,
@@ -120,8 +137,12 @@ CREATE TABLE audit_entries (
 CREATE TRIGGER trg_audit_no_update BEFORE UPDATE ON audit_entries BEGIN SELECT RAISE(ABORT, 'audit trail is append-only'); END;
 CREATE TRIGGER trg_audit_no_delete BEFORE DELETE ON audit_entries BEGIN SELECT RAISE(ABORT, 'audit trail is append-only'); END;
 CREATE TRIGGER trg_audit_no_email BEFORE INSERT ON audit_entries
-WHEN instr(NEW.entry_json, '@') > 0
+WHEN instr(NEW.entry_json, '@') > 0 OR instr(NEW.type, '@') > 0
 BEGIN SELECT RAISE(ABORT, 'the audit trail must not hold an e-mail address'); END;
+-- REPLACE guard (the primary key is the only unique constraint). The text names table and key: src/audit.ts looks for them to retry a collision.
+CREATE TRIGGER trg_audit_no_replace BEFORE INSERT ON audit_entries
+WHEN EXISTS (SELECT 1 FROM audit_entries WHERE list_id = NEW.list_id AND seq = NEW.seq)
+BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: audit_entries.list_id, audit_entries.seq'); END;
 
 -- a write-only "assertion" that aborts a whole D1 batch (from voter-list 0004): an INSERT INTO guard_assert placed right after an
 -- UPDATE ... WHERE status = 'open' turns "someone else got there first" into a clean rollback of everything in the batch.
@@ -155,6 +176,16 @@ CREATE TABLE att_snapshots (
   CHECK ((source = 'snapshot') = (snapshot_fingerprint IS NOT NULL AND snapshot_version IS NOT NULL AND as_of IS NOT NULL AND frozen_fingerprint IS NOT NULL))
 );
 
+-- A snapshot row is never changed (fingerprints, as_of, people_count, seq ...): a session ran on it as it was.
+-- REPLACE guard: id, (list_id, seq) and (list_id, snapshot_fingerprint) are the unique constraints; the other UNIQUEs are covered by id.
+CREATE TRIGGER trg_att_snapshots_no_update BEFORE UPDATE ON att_snapshots
+BEGIN SELECT RAISE(ABORT, 'a snapshot row is never changed'); END;
+CREATE TRIGGER trg_att_snapshots_no_replace BEFORE INSERT ON att_snapshots
+WHEN EXISTS (SELECT 1 FROM att_snapshots WHERE id = NEW.id)
+  OR EXISTS (SELECT 1 FROM att_snapshots WHERE list_id = NEW.list_id AND seq = NEW.seq)
+  OR (NEW.snapshot_fingerprint IS NOT NULL AND EXISTS (SELECT 1 FROM att_snapshots WHERE list_id = NEW.list_id AND snapshot_fingerprint = NEW.snapshot_fingerprint))
+BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: att_snapshots.id, (list_id, seq) or (list_id, snapshot_fingerprint)'); END;
+
 -- ----------------------------------------------------------------------------------------------------------- people
 -- Everyone a snapshot or a sheet lists for one snapshot row. A snapshot is frozen, so a row is never changed; a new freeze is a new att_snapshots row.
 --   from snapshot version 3 (docs/snapshot-v3.json of voter-list): emailId -> email_id, name -> name, unit -> unit, capacity -> capacity,
@@ -181,6 +212,11 @@ CREATE TABLE att_people (
   CHECK (source = 'upload' OR mobile = '')
 );
 CREATE INDEX idx_att_people_email ON att_people(list_id, email_id);
+-- REPLACE guard: (snapshot_id, person_key) and (snapshot_id, unit_key, email_id) are the unique constraints (the third UNIQUE is covered by the first).
+CREATE TRIGGER trg_att_people_no_replace BEFORE INSERT ON att_people
+WHEN EXISTS (SELECT 1 FROM att_people WHERE snapshot_id = NEW.snapshot_id AND person_key = NEW.person_key)
+  OR EXISTS (SELECT 1 FROM att_people WHERE snapshot_id = NEW.snapshot_id AND unit_key = NEW.unit_key AND email_id = NEW.email_id)
+BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: att_people.snapshot_id, att_people.person_key or (snapshot_id, unit_key, email_id)'); END;
 
 -- ----------------------------------------------------------------------------------------------------------- sessions
 -- (from voter-list 0009 + 0011) title 2..80 letters by trigger, as 0011 did; society_id -> list_id; new snapshot_id.
@@ -212,6 +248,14 @@ BEGIN SELECT RAISE(ABORT, 'session title is at most 80 letters'); END;
 CREATE TRIGGER trg_att_sessions_fixed BEFORE UPDATE ON att_sessions
 WHEN NEW.id <> OLD.id OR NEW.list_id <> OLD.list_id OR NEW.snapshot_id <> OLD.snapshot_id
 BEGIN SELECT RAISE(ABORT, 'a session keeps its list and snapshot'); END;
+-- A closed session is final: not reopened, nothing on it edited. (Closing is the UPDATE that sets status = 'closed' on an open one.)
+CREATE TRIGGER trg_att_sessions_closed_final BEFORE UPDATE ON att_sessions
+WHEN OLD.status = 'closed'
+BEGIN SELECT RAISE(ABORT, 'a closed session is final'); END;
+-- REPLACE guard: the id is the only unique constraint (UNIQUE (id, list_id, snapshot_id) is covered by it).
+CREATE TRIGGER trg_att_sessions_no_replace BEFORE INSERT ON att_sessions
+WHEN EXISTS (SELECT 1 FROM att_sessions WHERE id = NEW.id)
+BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: att_sessions.id'); END;
 
 -- ----------------------------------------------------------------------------------------------------------- marks
 -- One row per person per session: the database refuses a second one, whatever the code does.
@@ -239,6 +283,11 @@ CREATE TRIGGER trg_att_marks_no_update BEFORE UPDATE ON att_marks BEGIN SELECT R
 CREATE TRIGGER trg_att_marks_no_delete BEFORE DELETE ON att_marks
 WHEN (SELECT erased_at FROM att_lists WHERE id = OLD.list_id) IS NULL
 BEGIN SELECT RAISE(ABORT, 'attendance marks are append-only'); END;
+-- REPLACE guard: (session_id, person_key) and the one-self-mark index are the unique constraints.
+CREATE TRIGGER trg_att_marks_no_replace BEFORE INSERT ON att_marks
+WHEN EXISTS (SELECT 1 FROM att_marks WHERE session_id = NEW.session_id AND person_key = NEW.person_key)
+  OR (NEW.method = 'email' AND EXISTS (SELECT 1 FROM att_marks WHERE session_id = NEW.session_id AND marked_by = NEW.marked_by AND method = 'email'))
+BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: att_marks.session_id, att_marks.person_key or att_marks.marked_by'); END;
 -- The flat on the mark is the person's flat on the snapshot the session runs on.
 CREATE TRIGGER trg_att_marks_unit BEFORE INSERT ON att_marks
 WHEN NEW.unit_at_mark <> (SELECT unit FROM att_people WHERE list_id = NEW.list_id AND snapshot_id = NEW.snapshot_id AND person_key = NEW.person_key)
