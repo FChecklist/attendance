@@ -1,6 +1,6 @@
 // A6: the mail outbox and the one place that hands a message to a provider. Trimmed from voter-list src/auth.ts (sendMail, deliver, mailPools, fromHeader).
 // Differences from the source: no default sender (MAIL_FROM must be set, so no address of ours is baked into the code), a row can carry list_id (a member's code mail
-// is tied to its list so the Organizer erase removes it), the daily pools are two (staff, members) and the per-list "newcomer" rule is gone (a member must already be on the list).
+// is tied to its list so the Organizer erase removes it), the daily pools are two (staff, members) with a per-place and a per-list share (B4) and the per-list "newcomer" rule is gone (a member must already be on the list).
 // NOTHING IS SENT unless the secrets for a provider AND MAIL_FROM are set. TEST_MODE (only when `testMode(env)` agrees: src/mode.ts) queues the row and sends nothing.
 import { HttpError } from "./errors";
 import type { Env } from "./db";
@@ -14,7 +14,24 @@ export function mailPools(env: Env) {
   const num = (v: string | undefined, d: number) => { const n = v === undefined || String(v).trim() === "" ? d : Number(v); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : d; };   // a mistyped setting falls back to the default
   const cap = num(env.MAIL_DAILY_CAP, 80);
   const staff = cap <= 1 ? cap : Math.min(Math.floor(cap / 2), num(env.MAIL_STAFF_RESERVE, 20));   // the staff reserve never takes more than half of the day
-  return { cap, staff, members: Math.max(0, cap - staff) };
+  const members = Math.max(0, cap - staff);
+  // B4: a PLACE (keyed hash of the caller's IP) may cause only a few mails a day from each pool, and ONE LIST at most a third of the members' pool.
+  return { cap, staff, members, placeStaff: num(env.MAIL_PLACE_STAFF_DAY, MAIL_PLACE_STAFF_DAY), placeMembers: num(env.MAIL_PLACE_MEMBER_DAY, MAIL_PLACE_MEMBER_DAY), perList: members > 0 ? Math.max(1, Math.floor(members / 3)) : 0 };
+}
+export const MAIL_PLACE_STAFF_DAY = 4;     // mails a day one place may cause from the staff pool (default 20: it takes 5 places to use it up)
+export const MAIL_PLACE_MEMBER_DAY = 10;   // ... from the members' pool (default 60: it takes 6 places)
+
+/**
+ * Is there room today for one more code mail of this kind (and, for a member, for this list)? Read-only, and it looks at no address, so asked BEFORE the known check
+ * it gives the same answer for a known and an unknown address. "list" = the list's share (a third of the members' pool) is used up; "pool" = the day's pool is used up.
+ */
+export async function mailRoom(env: Env, kind: MailKind, listId: string | null, now: number): Promise<"ok" | "pool" | "list"> {
+  const p = mailPools(env), member = MEMBER_KINDS.includes(kind), dayStart = now - (now % 86_400_000);
+  const KL = MEMBER_KINDS.map((k) => "'" + k + "'").join(",");
+  const used = async (extra: string, ...v: unknown[]) => ((await env.DB.prepare("SELECT COUNT(*) AS n FROM mail_outbox WHERE (status = 'sent' OR (status = 'queued' AND created_at >= ?)) AND created_at >= ? AND kind " + (member ? "IN" : "NOT IN") + " (" + KL + ")" + extra).bind(now - 600_000, dayStart, ...v).first<{ n: number }>())?.n ?? 0);
+  if ((await used("")) >= (member ? p.members : p.staff)) return "pool";
+  if (member && listId && (await used(" AND list_id = ?", listId)) >= p.perList) return "list";
+  return "ok";
 }
 
 const CF_ID = /^[0-9a-f]{32}$/i;   // a Cloudflare account id is 32 hex characters; anything else counts as not set
@@ -70,8 +87,10 @@ export async function sendMail(env: Env, to: string, subject: string, body: stri
     return;
   }
   // The slot is claimed and counted in ONE statement, so a burst of requests cannot overshoot the day's allowance (a row stays 'queued' until the provider answers).
-  const claim = await env.DB.prepare("INSERT INTO mail_outbox (to_addr, subject, body, kind, status, created_at, list_id) SELECT ?, ?, ?, ?, 'queued', ?, ? WHERE (SELECT COUNT(*) FROM mail_outbox WHERE (status = 'sent' OR (status = 'queued' AND created_at >= ?)) AND created_at >= ? AND kind " + (member ? "IN" : "NOT IN") + " (" + KL + ")) < ?")
-    .bind(to, subj, text, kind, now, listId, now - 600_000, dayStart, limit).run();   // a claim nobody answered for 10 minutes stops counting
+  // B4: a member's mail also counts against its LIST's share (a third of the members' pool), in the same statement.
+  const live = "(status = 'sent' OR (status = 'queued' AND created_at >= ?)) AND created_at >= ? AND kind " + (member ? "IN" : "NOT IN") + " (" + KL + ")";
+  const claim = await env.DB.prepare("INSERT INTO mail_outbox (to_addr, subject, body, kind, status, created_at, list_id) SELECT ?, ?, ?, ?, 'queued', ?, ? WHERE (SELECT COUNT(*) FROM mail_outbox WHERE " + live + ") < ? AND (? IS NULL OR (SELECT COUNT(*) FROM mail_outbox WHERE " + live + " AND list_id = ?) < ?)")
+    .bind(to, subj, text, kind, now, listId, now - 600_000, dayStart, limit, member ? listId : null, now - 600_000, dayStart, listId, p.perList).run();   // a claim nobody answered for 10 minutes stops counting
   if (!claim.meta?.changes) status = "capped";
   else {
     try { status = (await deliver(env, to, subject, body)) ? "sent" : "failed"; } catch { status = "failed"; }

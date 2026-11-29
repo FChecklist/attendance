@@ -44,6 +44,9 @@ export interface Env {
   MAIL_DAILY_CAP?: string;
   /** Mails a day kept back for staff (sign-in codes and invitations). Default 20. */
   MAIL_STAFF_RESERVE?: string;
+  /** Mails a day one place may cause from the staff pool / from the members pool (sign-in codes). Defaults 4 and 10. */
+  MAIL_PLACE_STAFF_DAY?: string;
+  MAIL_PLACE_MEMBER_DAY?: string;
 }
 
 export const uid = (prefix: string) => `${prefix}_${[...globalThis.crypto.getRandomValues(new Uint8Array(9))].map((b) => b.toString(16).padStart(2, "0")).join("")}`;

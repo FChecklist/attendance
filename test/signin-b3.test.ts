@@ -3,7 +3,7 @@
 // a new request never makes a live code stop working. Also N2: tests that pin the per-place-and-address claim and the atomic attempts result.
 // Made-up data only, no network (test/signin-helpers.ts).
 import { afterEach, describe, expect, test } from "bun:test";
-import { restoreFetch, sent, makeWorld, ORG, type World } from "./signin-helpers";
+import { BIG_POOL, restoreFetch, sent, makeWorld, ORG, type World } from "./signin-helpers";
 
 afterEach(() => restoreFetch());
 const count = (w: World, sql: string, ...v: unknown[]) => (w.raw.query(sql).get(...(v as never[])) as { n: number }).n;
@@ -29,7 +29,7 @@ describe("B3: asking for codes from one place cannot stop a person at another pl
     expect((await from(w, `/api/v/${slug}/verify`, "7.7.7.7", VOTER, mine)).status).toBe(200);
   });
   test("a stranger's requests do not use up the person's requests, hour after hour (staff and voter)", async () => {
-    const w = await makeWorld("live");
+    const w = await makeWorld("live", BIG_POOL);
     const { slug } = await w.makeList();
     for (let h = 0; h < 6; h++) {
       for (let i = 0; i < 6; i++) { await ask(w, "6.6.6.6"); await ask(w, "6.6.6.6", VOTER, `/api/v/${slug}/start`); }
@@ -41,7 +41,7 @@ describe("B3: asking for codes from one place cannot stop a person at another pl
     }
   });
   test("one place may ask 4 times an hour and 8 times a day for one address; the next one is 429", async () => {
-    const w = await makeWorld("live");
+    const w = await makeWorld("live", BIG_POOL);
     const r: number[] = []; for (let i = 0; i < 5; i++) r.push((await ask(w, "6.6.6.6")).status);
     expect(r).toEqual([200, 200, 200, 200, 429]);
     let ok = 4;
@@ -55,7 +55,7 @@ describe("B3: asking for codes from one place cannot stop a person at another pl
     expect((await from(w, "/api/auth/verify", place(50), ORG, codes[0]!)).status).toBe(200);   // the OLDEST of 9 live codes
   });
   test("the per-address ceiling against mail bombing: 15 an hour and 30 a day across all places (clearly above one place's 4)", async () => {
-    const w = await makeWorld("live");
+    const w = await makeWorld("live", BIG_POOL);
     const st: number[] = []; for (let i = 0; i < 17; i++) st.push((await ask(w, place(i))).status);
     expect(st.filter((s) => s === 200).length).toBe(15);
     expect(sent.filter((m) => m.to === ORG).length).toBe(15);

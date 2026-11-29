@@ -11,7 +11,7 @@ import { sendMail } from "../src/mail";
 import { startCode } from "../src/auth";
 import { MAX_CO_ORGANIZERS } from "../src/team";
 import { routeTable } from "../src/router";
-import { bodyV3, makeWorld, ORG, restoreFetch, sent, signDoc, START, turnstileCalls, type Jar, type World } from "./signin-helpers";
+import { BIG_POOL, bodyV3, makeWorld, ORG, restoreFetch, sent, signDoc, START, turnstileCalls, type Jar, type World } from "./signin-helpers";
 
 afterEach(() => restoreFetch());
 const count = (w: World, sql: string, ...v: unknown[]) => (w.raw.query(sql).get(...(v as never[])) as { n: number }).n;
@@ -127,7 +127,7 @@ describe("no user enumeration", () => {
     expect(sent.map((m) => m.to)).toEqual(["asha@sample.example"]);   // nobody else was mailed
   });
   test("the rate limit answers unknown and known addresses alike (it counts before it looks)", async () => {
-    const w = await makeWorld("live");
+    const w = await makeWorld("live", BIG_POOL);
     const out: number[][] = [[], []];
     for (let i = 0; i < 6; i++) { out[0]!.push((await w.call("POST", "/api/auth/start", { email: ORG }, undefined, ONE_PLACE)).status); out[1]!.push((await w.call("POST", "/api/auth/start", { email: "stranger@sample.example" }, undefined, ONE_PLACE)).status); }
     expect(out[0]).toEqual(out[1]); expect(out[0]).toEqual([200, 200, 200, 200, 429, 429]);
@@ -173,7 +173,7 @@ describe("codes, attempts and rate limits", () => {
     expect(rowsOf(w, "SELECT attempts FROM otp_codes")[0].attempts).toBeGreaterThan(0);
   });
   test("at most 4 codes an hour and 8 a day for one address; the rate-limit keys hold no address and no IP", async () => {
-    const w = await makeWorld("live");
+    const w = await makeWorld("live", BIG_POOL);
     const st: number[] = [];
     for (let h = 0; h < 3; h++) { for (let i = 0; i < 5; i++) st.push((await w.call("POST", "/api/auth/start", { email: ORG }, undefined, ONE_PLACE)).status); w.clock.now += 61 * MINUTE; }
     expect(st.slice(0, 5)).toEqual([200, 200, 200, 200, 429]);
@@ -446,7 +446,11 @@ describe("TEST_MODE cannot weaken a real deployment", () => {
   test("the daily mail allowance holds: staff and members have their own pools; a capped mail is recorded and no code leaves", async () => {
     const w = await makeWorld("live", { MAIL_DAILY_CAP: "2", MAIL_STAFF_RESERVE: "1" });
     const { slug } = await w.makeList(); sent.length = 0; w.raw.query("DELETE FROM mail_outbox").run();
-    await w.call("POST", `/api/v/${slug}/start`, { email: "asha@sample.example" }); await w.call("POST", `/api/v/${slug}/start`, { email: "ravi@sample.example" });
+    expect((await w.call("POST", `/api/v/${slug}/start`, { email: "asha@sample.example" })).status).toBe(200);
+    const second = await w.call("POST", `/api/v/${slug}/start`, { email: "ravi@sample.example" }); expect(second.status).toBe(503); expect(second.json.code).toBe("mail_capped");   // said plainly (B4), not "sent"
+    // a request that slipped past the read-only check (a race) is stopped by the atomic claim in sendMail and recorded as capped:
+    const lid = (rowsOf(w, "SELECT id FROM att_lists")[0] as { id: string }).id;
+    await expect(sendMail(w.env, "ravi@sample.example", "s", "b", "otp-member", lid, w.clock.now)).rejects.toMatchObject({ status: 503 });
     expect(sent.map((m) => m.to)).toEqual(["asha@sample.example"]);   // one member mail in the day's pool
     expect(rowsOf(w, "SELECT status FROM mail_outbox WHERE to_addr = 'ravi@sample.example'").map((r) => r.status)).toEqual(["capped"]);
     expect(rowsOf(w, "SELECT list_id FROM mail_outbox WHERE status = 'capped'")[0].list_id).toBeTruthy();   // a capped member mail carries list_id too

@@ -125,3 +125,6 @@ export async function makeWorld(kind: "live" | "test" = "live", extra: Partial<E
   };
   return { env, raw, clock, k, https, call, code, staff, member, makeList };
 }
+
+/** A mail pool and place share far above what the request-limit tests use, so those tests measure the request limits (per address and place, ceiling) and not the mail pools (test/signin-b4.test.ts measures those at their defaults). */
+export const BIG_POOL: Partial<Env> = { MAIL_DAILY_CAP: "1000", MAIL_STAFF_RESERVE: "500", MAIL_PLACE_STAFF_DAY: "500", MAIL_PLACE_MEMBER_DAY: "500" };

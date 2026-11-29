@@ -8,7 +8,7 @@
 //   * Member sign-in (a voter, per list link) is for people on the NEWEST snapshot of that list only (att_people.email_id of the highest att_snapshots.seq). A person a newer file left out gets no code, cannot use one and loses their member session. Nobody else gets a code or a mail, with the same answer, so the list cannot be read through this door.
 //   * Rate-limit keys never hold an address (the database refuses it): they hold the private code of the address (HMAC with the PEPPER) and a keyed hash of the IP.
 //   * The code is an HMAC of address, purpose, list and code (PEPPER); expires in 10 minutes; 20 wrong tries in total kill it, and one place may use only 4 of them (per code) and 8 an hour per address; one use only. Only WRONG tries are counted, atomically, and a right code gives its counts back.
-//   * Code REQUESTS are counted per address AND place (4 an hour, 8 a day there), so one stranger at one place cannot use up the person's requests. The only limit per address that all places share is a CEILING against mail bombing: 15 codes an hour and 30 a day.
+//   * Code REQUESTS are counted per address AND place (4 an hour, 8 a day there), so one stranger at one place cannot use up the person's REQUESTS (the daily MAIL pools are a separate limit: see mailRoom in src/mail.ts; 503 mail_capped when empty, 429 for a place over its share, both decided before the address is looked up). The only limit per address that all places share is a CEILING against mail bombing: 15 codes an hour and 30 a day.
 //     Anyone who reaches it from 4 or more places can still make the person wait: that is documented (SECURITY.md), not hidden. A new request never makes a live code stop working: ALL live codes of the address are checked (the ceiling bounds how many there are).
 //   * The cookie names are `att` (staff) and `attm` (member): Voter List's `vl` and `vlm` are never read. Sessions are stored as sha256(PEPPER|token), never the token.
 //   * Member mail carries list_id. Nothing is written for an erased list (the database refuses it too: migrations/0001_core.sql).
@@ -18,7 +18,7 @@ import { hmacHex, randomHex, randomInt, sha256Hex, timingSafeEqual } from "./ven
 import { commit, pseudonym } from "./audit";
 import { uid, type Env } from "./db";
 import { HttpError } from "./errors";
-import { mailConfigured, sendMail } from "./mail";
+import { mailConfigured, mailPools, mailRoom, sendMail } from "./mail";
 import { signupOpen, testMode } from "./mode";
 import { addressOf } from "./person";
 
@@ -119,6 +119,13 @@ export async function startCode(env: Env, rawEmail: string, purpose: "staff" | "
   await rateLimit(env, `otp-pp-day:${purpose}:${list?.id ?? ""}:${pid}:${ik}`, MAX_CODES_PER_PLACE_DAY, 86_400_000, now, tooManyToday);
   await rateLimit(env, `otp-p:${purpose}:${pid}`, MAX_CODES_PER_ADDRESS_HOUR, 3_600_000, now, tooMany);
   await rateLimit(env, `otp-p-day:${purpose}:${pid}`, MAX_CODES_PER_ADDRESS_DAY, 86_400_000, now, tooManyToday);
+  // B4: the mail pools are decided HERE, before any look at the address, so the answer is the same for a known and an unknown address. (Test mode sends nothing: no pools.)
+  if (!testMode(env)) {
+    const room = await mailRoom(env, purpose === "member" ? "otp-member" : "otp-staff", list?.id ?? null, now);
+    if (room !== "ok") throw new HttpError(503, "Sign-in codes by e-mail are used up for today. Please try again tomorrow.", "mail_capped");
+    const p = mailPools(env);
+    await rateLimit(env, `mail-place:${purpose}:${ik}`, purpose === "member" ? p.placeMembers : p.placeStaff, 86_400_000, now, "This place has asked for all the sign-in codes it may ask for today. Please try again tomorrow, or from another network.");
+  }
   const dummy = async () => { await codeHash(env, email, purpose, list?.id ?? null, "000000"); };   // the same small work whether or not a code is made, so the time tells nothing
   if (list && !(await listLive(env, list.id))) throw erasedError();
   const known = list ? await onList(env, list.id, email) : await knownStaff(env, email);
