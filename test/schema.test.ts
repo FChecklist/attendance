@@ -11,8 +11,8 @@ const names = (raw: Database, type: string) => rows<{ name: string }>(raw, "SELE
 const count = (raw: Database, sql: string, ...v: unknown[]) => one<{ n: number }>(raw, sql, ...v)!.n;
 
 describe("migrations", () => {
-  test("there are exactly 0001 and 0002, and they apply in order", async () => {
-    expect(migrationFiles()).toEqual(["0001_core.sql", "0002_memberships.sql"]);
+  test("there are exactly 0001, 0002 and 0003, and they apply in order", async () => {
+    expect(migrationFiles()).toEqual(["0001_core.sql", "0002_memberships.sql", "0003_self_mark_window.sql"]);
     const { raw } = await makeEnv();
     expect(rows<{ name: string }>(raw, "SELECT name FROM _migrations ORDER BY name").map((r) => r.name)).toEqual(migrationFiles());
   });

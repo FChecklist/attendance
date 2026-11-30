@@ -196,6 +196,7 @@ describe("the other page actions: a late answer never sends a write or a downloa
     const hold = g.hold((r) => r.method === "GET" && r.path.startsWith(`/api/lists/${B}/attendance/sessions/`));
     const first = fire(opens[0]!); await wait(); await fire(opens[1]!); await pg.settle();
     hold.release(); await first; await pg.settle();
+    await pg.click(pg.find((x) => x.tag === "button" && !!x.attrs["aria-label"]?.startsWith("Open: Step 5"))[0]!);   // the sheet link is in step 5
     const links = sheetLinks(pg); expect(links).toHaveLength(1); expect(links[0]).toMatch(new RegExp(`^/api/lists/${B}/attendance/sessions/att_[0-9a-f]+/sheet.csv$`));
     const shown = pg.text(); expect(shown).toContain("Full view");
     const asked = pg.requests.filter((r) => r.method === "GET" && r.path.startsWith(`/api/lists/${B}/attendance/sessions/att_`)).map((r) => r.path.split("/")[6]!.split("?")[0]!);
@@ -228,30 +229,33 @@ describe("the other page actions: a late answer never sends a write or a downloa
     expect(writes(pg).filter((r) => r.path.endsWith("/mark")).every((r) => r.path.startsWith(`/api/lists/${A}/attendance/sessions/${ses["Alpha one"]}/`))).toBe(true);
   });
 
-  test("a double press on Mark present marks once", async () => {
+  test("a double press on Mark present marks once (and, AT-4, a double press on its Yes too)", async () => {
     const { pg, h, picker } = await two(); const { a } = await picker(); await pg.click(a);
     await pg.click(pg.find((x) => x.tag === "button" && x.textContent === "Open")[0]!);
     const markBtn = pg.find((x) => x.tag === "button" && !!x.attrs["aria-label"]?.startsWith("Mark present"))[0]!;
-    const x = fire(markBtn); const y = fire(markBtn); await x; await y; await pg.settle();
+    await fire(markBtn); await pg.settle(); const yes = pg.button("Yes, mark present");
+    const x = fire(yes); const y = fire(yes); await x; await y; await pg.settle();
     expect(writes(pg).filter((r) => r.path.endsWith("/mark"))).toHaveLength(1); expect(count(h, "att_marks")).toBe(1);
   });
 
   test("closing: a list chosen while the question 'Close this session?' is open means the close is not sent to it", async () => {
     const { pg, A, B, picker } = await two(); const pa = await picker(); await pg.click(pa.a);
     await pg.click(pg.find((x) => x.tag === "button" && x.textContent === "Open")[0]!);
-    const closeBtn = pg.button("Close the session");
-    let yes!: (v: boolean) => void; pg.win.VL.confirm = () => new Promise<boolean>((r) => { yes = r; });
-    const p = fire(closeBtn); await wait();
-    const { b } = await picker(); await pg.click(b);
-    yes(true); await p; await pg.settle();
+    await pg.click(pg.find((x) => x.tag === "button" && !!x.attrs["aria-label"]?.startsWith("Open: Step 5"))[0]!);
+    await pg.click(pg.button("Close the session"));   // the panel with the question is on the page
+    const yes = pg.button("Yes, close it");
+    const { b } = await picker(); await pg.click(b);   // another list is chosen while the question is open: the question goes
+    await fire(yes); await pg.settle();   // a press on the old Yes does nothing
+    expect(pg.text()).not.toContain("Close this session?");
     expect(writes(pg).filter((r) => r.path.endsWith("/close"))).toHaveLength(0); expect(A).not.toBe(B);
   });
 
   test("a double press on Close the session closes once", async () => {
     const { pg, picker } = await two(); const { a } = await picker(); await pg.click(a);
     await pg.click(pg.find((x) => x.tag === "button" && x.textContent === "Open")[0]!);
-    const closeBtn = pg.button("Close the session");
-    const x = fire(closeBtn); const y = fire(closeBtn); await x; await y; await pg.settle();
+    await pg.click(pg.find((x) => x.tag === "button" && !!x.attrs["aria-label"]?.startsWith("Open: Step 5"))[0]!);
+    await pg.click(pg.button("Close the session")); const yes = pg.button("Yes, close it");
+    const x = fire(yes); const y = fire(yes); await x; await y; await pg.settle();
     expect(writes(pg).filter((r) => r.path.endsWith("/close"))).toHaveLength(1);
   });
 

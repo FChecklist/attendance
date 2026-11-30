@@ -496,7 +496,7 @@ describe("3. the co-organizer's view: the page", () => {
   test("the page shows the full view to the Organizer, and the find box also takes a name", async () => {
     const pg = await pageAt("organizer", "full");
     expect(pg.text()).toContain(FULL_LINE); expect(pg.text()).not.toContain(LIMITED_LINE);
-    expect(pg.find((n) => n.tag === "input" && n.attrs.id === "fd")[0].attrs.placeholder).toBe("Flat / House / Member ID or Name");
+    expect(pg.find((n) => n.tag === "input" && n.attrs.id === "fd")[0].attrs.placeholder).toBe("Flat / House / Member ID, Name or E-mail ID");
   });
   test("the page follows the view the server names, not the role: when they differ, the server's view is the one shown", async () => {
     expect((await pageAt("organizer", "limited")).text()).toContain(LIMITED_LINE);

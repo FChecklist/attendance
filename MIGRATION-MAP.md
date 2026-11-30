@@ -3,7 +3,7 @@
 Source: voter-list branch `split-source` (commit in `VENDOR.lock`), `migrations/0001` to `0020`. Attendance starts a **new** numbering with its own database
 (PLAN-AT1 section 5, slice A4): no table, key or cookie is shared with Voter List. Nothing here is applied to any remote database.
 
-Two files: `migrations/0001_core.sql` (everything below except memberships) and `migrations/0002_memberships.sql`.
+Two files: `migrations/0001_core.sql` (everything below except memberships) and `migrations/0002_memberships.sql`. A third, `migrations/0003_self_mark_window.sql` (AT-4), is Attendance's own and has no Voter List source: four nullable columns for the self-mark window on `att_lists` and `att_sessions`.
 
 ## 1. Piece by piece
 

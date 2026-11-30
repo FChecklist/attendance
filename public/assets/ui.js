@@ -30,7 +30,7 @@
   const failText = (j) => { const e = j && j.error; const m = typeof e === "string" ? e : e && typeof e.message === "string" ? e.message : j && typeof j.message === "string" ? j.message : ""; return m || "Something went wrong."; };
   const failCode = (j) => (j && typeof j.code === "string" ? j.code : j && j.error && typeof j.error.code === "string" ? j.error.code : undefined);
   VL.api = async function api(method, path, body) {
-    const init = { method, credentials: "same-origin", headers: { "x-att": "1" } };
+    const init = { method, credentials: "same-origin", cache: "no-store", headers: { "x-att": "1" } };   // no-store: a read after a write must never come from the browser cache (a public GET can carry max-age)
     if (body !== undefined) { init.headers["content-type"] = "application/json"; init.body = JSON.stringify(body); }
     let res;
     try { res = await fetch(path, init); } catch { throw Object.assign(new Error("The connection dropped. Nothing was changed. Please try again."), { status: 0 }); }
@@ -40,7 +40,7 @@
   };
   // The free Cloudflare Turnstile box. It appears only when the server has it set up; otherwise this is an empty space and sign-in works as before.
   let cfgP = null;
-  VL.config = () => (cfgP = cfgP || fetch("/api/config", { credentials: "same-origin" }).then((r) => r.json()).catch(() => ({})));
+  VL.config = () => (cfgP = cfgP || fetch("/api/config", { credentials: "same-origin", cache: "no-store" }).then((r) => r.json()).catch(() => ({})));
   let tsP = null;
   const loadTurnstile = () => (tsP = tsP || new Promise((ok, no) => { if (window.turnstile) return ok(); const s = document.createElement("script"); s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"; s.async = true; s.onload = () => ok(); s.onerror = () => no(new Error("turnstile")); document.head.appendChild(s); }));
   VL.captcha = function captcha() {

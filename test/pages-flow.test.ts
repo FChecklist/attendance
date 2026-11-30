@@ -36,6 +36,8 @@ async function newSession(pg: Page, title: string, mode = "online", at = "2026-1
 }
 const marks = (h: Harness) => (h.raw.query("SELECT COUNT(*) AS n FROM att_marks").get() as { n: number }).n;
 const writes = (pg: Page) => pg.requests.filter((r) => r.method !== "GET");
+/** AT-4: a step that is folded is opened with its own button (the step bar and the cards). */
+const openStep = async (pg: Page, n: number) => { const b = pg.find((x) => x.tag === "button" && !!x.attrs["aria-label"]?.startsWith("Open: Step " + n))[0]; if (b) await pg.click(b); };   // already open: nothing to press
 
 describe("the Organizer page: sign in, make a list from a Voter List file, run a session", () => {
   test("sign in with the code, then the list step says there is no list; a file makes the list, labelled as checked against its signature", async () => {
@@ -72,11 +74,16 @@ describe("the Organizer page: sign in, make a list from a Voter List file, run a
     expect(pg.text()).toContain("Bharat Sample"); expect(pg.text()).not.toContain("Asha Sample");
     pg.type(pg.byId("fd"), ""); await pg.submit(pg.find((x) => x.tag === "form" && x.textContent.includes("Find a person"))[0]!);
     await pg.click(pg.find((x) => x.tag === "button" && x.attrs["aria-label"] === "Mark present: A-1")[0]!);
+    expect(marks(h)).toBe(0); expect(pg.text()).toContain("Mark this person present?");   // AT-4: the first press only asks
+    await pg.click(pg.button("Yes, mark present"));
     expect(marks(h)).toBe(1); expect(pg.text()).toContain("Present"); expect(pg.text()).toContain("1 of 2 present.");
     expect(pg.find((x) => x.tag === "button" && x.attrs["aria-label"] === "Mark present: A-1")).toHaveLength(0);   // no second button for a person already marked
+    await openStep(pg, 5);
     const sheet = pg.find((x) => x.tag === "a" && /sheet\.csv$/.test(x.attrs.href ?? ""))[0]!;
     const csv = await h.call("GET", sheet.attrs.href!, undefined, await h.staff(ORG)); expect(csv.status).toBe(200); expect(csv.text).toContain("A-1,Asha Sample,asha@sample.example,Yes");
-    await pg.click(pg.button("Close the session"));
+    await openStep(pg, 5); await pg.click(pg.button("Close the session"));
+    expect(h.raw.query("SELECT status FROM att_sessions").get()).toEqual({ status: "open" }); expect(pg.text()).toContain("Close this session?");   // AT-4: the first press only asks
+    await pg.click(pg.button("Yes, close it"));
     expect(pg.text()).toContain("Closed"); expect(pg.find((x) => x.tag === "button" && x.textContent === "Close the session")).toHaveLength(0);
     expect(pg.find((x) => x.tag === "button" && !!x.attrs["aria-label"]?.startsWith("Mark present"))).toHaveLength(0);   // a closed session offers no mark button
     expect(writes(pg).length).toBeGreaterThan(4);
@@ -95,6 +102,7 @@ describe("the Organizer page: sign in, make a list from a Voter List file, run a
     await co.click(co.button("Open"));
     expect(co.text()).toContain("Limited view"); expect(co.text()).not.toContain("Asha Sample"); expect(co.text()).not.toContain("asha@sample.example");
     expect(co.byId("fd").attrs.placeholder).toBe("Flat / House / Member ID");
+    await openStep(co, 5);
     expect(co.find((x) => x.tag === "button" && x.textContent === "Close the session")).toHaveLength(0);
   });
 

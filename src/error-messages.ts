@@ -30,8 +30,16 @@ export const ERR = {
   tooMany: "A list can hold up to 6000 people.",
   tooManyLists: "One person can organise up to 10 lists here.",
   forbidden: "This role cannot do this. Please ask the Organizer.",
+  badWindow: "Please type whole minutes: from 0 to 1440 before the start, and from 15 to 2880 after it.",   // AT-4: the bounds are WINDOW_BOUNDS in src/attendance.ts (a test keeps the two together)
   noFrozenList: "This list has no final list yet, so a session cannot be made. Please send the Voter List file first.",
 } as const;
+
+/** AT-4: a length of time in words for the voter's refusal. 15 and 720 are the built-in values and keep the sentences above word for word. */
+const span = (min: number): string => (min % 60 === 0 ? (min / 60 === 1 ? "1 hour" : min / 60 + " hours") : min + " minutes");
+export const tooEarlyText = (earlyMin: number): string =>
+  earlyMin === 15 ? ERR.tooEarly : earlyMin === 0 ? "This session has not started yet. Please try again when it starts." : `This session has not started yet. Please try again ${span(earlyMin)} before it starts.`;
+export const tooLateText = (lateMin: number): string =>
+  lateMin === 720 ? ERR.tooLate : `This session started more than ${span(lateMin)} ago. Please ask the Organizer or a co-organizer to mark you present.`;
 
 /** How a session is checked, as the server words it (`modeText` in every session view). */
 export const MODE_WORDS = { in_person: "In person", online: "Online", offline: "Offline" } as const;
@@ -98,9 +106,13 @@ const SHARED = [
 const PAGE = [
   "This list has been closed. Nothing can be marked here.", "Marked present.", "Already marked present.", "Session created.", "Session closed.", "The list is ready.",
   "This page could not be opened just now. Nothing was changed. Please try again.",
+  // AT-4
+  "The window is saved.", "Marked present. The list could not be refreshed just now; please press Refresh.", "Session closed. The list could not be refreshed just now; please press Refresh.",
 ];
+/** AT-4: the refusals a typed window builds (tooEarlyText, tooLateText). One sample of each shape; the Hindi file has a pattern for each. */
+const WINDOW_SAMPLES = [tooEarlyText(0), tooEarlyText(30), tooEarlyText(120), tooLateText(30), tooLateText(60), tooLateText(1440)];
 /** The country message as it appears with the real country list (the one template string). */
-export const ERROR_MESSAGES: readonly string[] = [...new Set([...Object.values(ERR), ...SHARED, ...PAGE, ...UPLOAD_ERRORS, ...NO_CONTACT, badCountry(Object.keys(COUNTRY_TZ))])];
+export const ERROR_MESSAGES: readonly string[] = [...new Set([...Object.values(ERR), ...SHARED, ...PAGE, ...WINDOW_SAMPLES, ...UPLOAD_ERRORS, ...NO_CONTACT, badCountry(Object.keys(COUNTRY_TZ))])];
 
 /** Everything the server words for these pages: the messages above, the session modes, the reasons a sheet row is left out and the country names. Each has a Hindi line. */
 export const SERVER_TEXTS: readonly string[] = [...new Set([...ERROR_MESSAGES, ...Object.values(MODE_WORDS), ...Object.values(ROSTER_WHY), ...Object.keys(COUNTRY_TZ)])];

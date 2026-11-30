@@ -410,6 +410,99 @@
     "will be on the list but marked as not allowed to attend.": "सूची में रहेंगे, पर उपस्थित नहीं हो सकने वालों के रूप में चिह्नित होंगे।",
     "or": "या",
     "Attendance is a research tool, not legal advice.": "उपस्थिति एक शोध का साधन है, कानूनी सलाह नहीं।",
+    // ---- written for the stepwise screen and the self-mark window (version 0.18.0, AT-4). A native Hindi reader must read each one; the numbered list below is the same as in docs/HINDI-NEW.md (section 0.18.0).
+    // NEEDS NATIVE REVIEW (version 0.18.0)
+    //   1. "You are signed out."
+    //   2. "Step 3. Show the list and mark attendance"
+    //   3. "Count"
+    //   4. "Step 4. See the count live"
+    //   5. "Close"
+    //   6. "Step 5. Close the attendance and download"
+    //   7. "Chosen:"
+    //   8. "No list is chosen yet."
+    //   9. "Set for this session."
+    //   10. "Set for the list."
+    //   11. "The built-in values are used."
+    //   12. "Whole minutes only. Left empty, the built-in values are used."
+    //   13. "Whole minutes only. Left empty, the setting of the list is used, and if it has none, the built-in values."
+    //   14. "Minutes before the start"
+    //   15. "Minutes after the start"
+    //   16. "Self-mark window for the whole list"
+    //   17. "Save for the list"
+    //   18. "The window is saved."
+    //   19. "Self-mark window (optional)"
+    //   20. "By the team"
+    //   21. "By e-mail code"
+    //   22. "No, go back"
+    //   23. "This list may be out of date. Please press Refresh."
+    //   24. "Refresh"
+    //   25. "Showing"
+    //   26. "to"
+    //   27. "of"
+    //   28. "Nobody matches."
+    //   29. "Flat / House / Member ID, Name or E-mail ID"
+    //   30. "Mark this person present?"
+    //   31. "Please check the person. A mark is kept in the signed log and cannot be taken back."
+    //   32. "Yes, mark present"
+    //   33. "How marked"
+    //   34. "Previous page"
+    //   35. "Next page"
+    //   36. "Self-mark window for this session"
+    //   37. "Save for this session"
+    //   38. "This is a count of marks only. It does not say whether any meeting rule is met."
+    //   39. "The count refreshes by itself every 20 seconds while this page is open."
+    //   40. "This session is closed, so the count no longer changes."
+    //   41. "Marked present. The list could not be refreshed just now; please press Refresh."
+    //   42. "Session closed. The list could not be refreshed just now; please press Refresh."
+    //   43. "Please type whole minutes: from 0 to 1440 before the start, and from 15 to 2880 after it."
+    //   44. "This session has not started yet. Please try again when it starts."
+    //   45. "This session has not started yet. Please try again 30 minutes before it starts."
+    //   46. "This session started more than 30 minutes ago. Please ask the Organizer or a co-organizer to mark you present."
+    // END NEEDS NATIVE REVIEW
+    "You are signed out.": "आप साइन आउट हो गए हैं।",
+    "Step 3. Show the list and mark attendance": "चरण 3. सूची दिखाइए और उपस्थिति दर्ज कीजिए",
+    "Count": "गिनती",
+    "Step 4. See the count live": "चरण 4. गिनती सीधे देखिए",
+    "Close": "बंद करें",
+    "Step 5. Close the attendance and download": "चरण 5. उपस्थिति बंद कीजिए और डाउनलोड कीजिए",
+    "Chosen:": "चुनी गई सूची:",
+    "No list is chosen yet.": "अभी कोई सूची नहीं चुनी गई है।",
+    "Set for this session.": "यह इसी सत्र के लिए तय की गई है।",
+    "Set for the list.": "यह पूरी सूची के लिए तय की गई है।",
+    "The built-in values are used.": "पहले से तय मान इस्तेमाल हो रहे हैं।",
+    "Whole minutes only. Left empty, the built-in values are used.": "केवल पूरे मिनट लिखिए। खाली छोड़ने पर पहले से तय मान इस्तेमाल होंगे।",
+    "Whole minutes only. Left empty, the setting of the list is used, and if it has none, the built-in values.": "केवल पूरे मिनट लिखिए। खाली छोड़ने पर सूची की सेटिंग इस्तेमाल होगी, और उसमें कुछ तय न हो तो पहले से तय मान।",
+    "Minutes before the start": "शुरू होने से पहले के मिनट",
+    "Minutes after the start": "शुरू होने के बाद के मिनट",
+    "Self-mark window for the whole list": "पूरी सूची के लिए खुद उपस्थिति दर्ज करने की समय-सीमा",
+    "Save for the list": "सूची के लिए सहेजिए",
+    "The window is saved.": "समय-सीमा सहेज ली गई है।",
+    "Self-mark window (optional)": "खुद उपस्थिति दर्ज करने की समय-सीमा (ज़रूरी नहीं)",
+    "By the team": "टीम द्वारा",
+    "By e-mail code": "ई-मेल कोड से",
+    "No, go back": "नहीं, वापस जाइए",
+    "This list may be out of date. Please press Refresh.": "यह सूची पुरानी हो सकती है। कृपया 'ताज़ा करें' दबाइए।",
+    "Refresh": "ताज़ा करें",
+    "Showing": "दिखा रहे हैं",
+    "to": "से",
+    "of": "में से",
+    "Nobody matches.": "कोई नहीं मिला।",
+    "Flat / House / Member ID, Name or E-mail ID": "फ़्लैट / मकान / सदस्य आईडी, नाम या ई-मेल आईडी",
+    "Mark this person present?": "इस व्यक्ति की उपस्थिति दर्ज करें?",
+    "Please check the person. A mark is kept in the signed log and cannot be taken back.": "कृपया व्यक्ति को जाँच लीजिए। उपस्थिति हस्ताक्षरित लॉग में रखी जाती है और वापस नहीं ली जा सकती।",
+    "Yes, mark present": "हाँ, उपस्थित दर्ज करें",
+    "How marked": "कैसे दर्ज हुई",
+    "Previous page": "पिछला पन्ना",
+    "Next page": "अगला पन्ना",
+    "Self-mark window for this session": "इस सत्र के लिए खुद उपस्थिति दर्ज करने की समय-सीमा",
+    "Save for this session": "इस सत्र के लिए सहेजिए",
+    "This is a count of marks only. It does not say whether any meeting rule is met.": "यह केवल दर्ज उपस्थितियों की गिनती है। इससे यह तय नहीं होता कि बैठक का कोई मापदंड पूरा हुआ या नहीं।",
+    "The count refreshes by itself every 20 seconds while this page is open.": "यह पन्ना खुला रहने तक गिनती हर 20 सेकंड में स्वतः ताज़ा होती है।",
+    "This session is closed, so the count no longer changes.": "यह सत्र बंद है, इसलिए गिनती अब नहीं बदलेगी।",
+    "Marked present. The list could not be refreshed just now; please press Refresh.": "उपस्थिति दर्ज हो गई। सूची अभी ताज़ा नहीं हो सकी; कृपया 'ताज़ा करें' दबाइए।",
+    "Session closed. The list could not be refreshed just now; please press Refresh.": "सत्र बंद हो गया। सूची अभी ताज़ा नहीं हो सकी; कृपया 'ताज़ा करें' दबाइए।",
+    "Please type whole minutes: from 0 to 1440 before the start, and from 15 to 2880 after it.": "कृपया पूरे मिनट लिखिए: शुरू होने से पहले 0 से 1440 तक, और बाद में 15 से 2880 तक।",
+    "This session has not started yet. Please try again when it starts.": "यह सत्र अभी शुरू नहीं हुआ है। कृपया शुरू होने पर फिर कोशिश कीजिए।",
   },
   patterns: [
     // ---- carried over from the Voter List file, word for word (the first one that matches wins, so the order is the source's)
@@ -450,5 +543,9 @@
         return out.join(" ");
       }];
     })(),
+    // ---- written for the stepwise screen and the self-mark window (version 0.18.0): the same list as above
+    // A length of time as the server words it ("30 minutes", "1 hour", "2 hours"), in Hindi.
+    [/^This session has not started yet\. Please try again (\d+) (minutes?|hours?) before it starts\.$/, (n, u) => "यह सत्र अभी शुरू नहीं हुआ है। कृपया शुरू होने से " + n + (/^hour/.test(u) ? (n === "1" ? " घंटा" : " घंटे") : " मिनट") + " पहले फिर कोशिश कीजिए।"],
+    [/^This session started more than (\d+) (minutes?|hours?) ago\. Please ask the Organizer or a co-organizer to mark you present\.$/, (n, u) => "यह सत्र " + n + (/^hour/.test(u) ? (n === "1" ? " घंटा" : " घंटे") : " मिनट") + " से भी पहले शुरू हुआ था। कृपया आयोजक या सह-आयोजक से उपस्थिति दर्ज करने को कहिए।"],
   ],
 };
