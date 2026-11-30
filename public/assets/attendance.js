@@ -9,7 +9,9 @@
   const { el, api, toast, fail } = window.VL;
   const root = document.getElementById("app");
   const S = { me: null, sid: null, sessions: [], sid2: null, detail: null, find: "", offset: 0, codeSent: false, email: "", open: "list", ep: 0, lt: 0, dt: 0, detailSid: null, busy: new Set(), pending: null, stale: false, timer: null, rows: new Map(), liveNode: null, listWin: null, lw: 0 };
-  const POLL_MS = 20000;   // the count refreshes this often while a session that is open is on the screen (the line of step 4 says so)
+  const POLL_MS = 20000;   // the count refreshes this often while a session that is open is on the screen AND the tab is in view (the line of step 4 says so)
+  // 0.19.0: a hidden tab sends nothing and keeps no timer; each poll is a count-only read (counts and status), and the full read follows only when something changed.
+  const hiddenTab = () => typeof document !== "undefined" && document.visibilityState === "hidden";
   // Stale answers: `ep` changes on sign-out and on every fresh start (boot), `lt` and `dt` count the loads of the sessions and of one session. An answer is used only when nothing of these moved since the request left; a late or out-of-order answer is dropped.
   // `S.busy` holds the writes in flight, so a second press of the same button (or of the same person's mark) sends nothing.
   /** The words that go with every uploaded list, wherever it is named. */
@@ -383,24 +385,37 @@
     S.liveNode = el("p", { id: "live", class: "big" }, s.counts.present + " of " + s.counts.eligible + " present.");
     return [statusLine(open ? "Open for marking" : "Closed"), staleNote(), S.liveNode,
       el("p", { class: "tiny muted" }, "This is a count of marks only. It does not say whether any meeting rule is met."),
-      el("p", { class: "tiny muted" }, open ? "The count refreshes by itself every 20 seconds while this page is open." : "This session is closed, so the count no longer changes."),
+      el("p", { class: "tiny muted" }, open ? "The count refreshes by itself every 20 seconds while this page is open and in view." : "This session is closed, so the count no longer changes."),
       el("div", { class: "row" }, refreshBtn())];
   }
   // The count refreshes without redrawing the page: the numbers and the rows already on the screen change in place, so focus, a typed word and an open question stay where they are.
   function stopPoll() { if (S.timer !== null) { clearTimeout(S.timer); S.timer = null; } }
+  /** Is there a session on the screen whose count should move now? (open, shown on a step that has the count, signed in, the tab in view) */
+  const pollable = () => { const d = S.detail; return !!S.me && !!d && S.detailSid === S.sid && d.session.status === "open" && (S.open === "mark" || S.open === "live" || S.open === "close") && !hiddenTab(); };
   function schedulePoll() {
     stopPoll();
-    const d = S.detail;
-    if (!S.me || !d || S.detailSid !== S.sid || d.session.status !== "open" || !(S.open === "mark" || S.open === "live" || S.open === "close")) return;
-    const ep = S.ep, sid = S.sid, id = d.session.id;
+    if (!pollable()) return;   // a hidden tab keeps no timer at all
+    const ep = S.ep, sid = S.sid, id = S.detail.session.id;
     S.timer = setTimeout(() => pollOnce(ep, sid, id), POLL_MS);
+  }
+  /** The tab came back into view: one refresh at once (when the usual conditions hold and no read is on its way), then every 20 seconds again. The tab going out of view cancels the timer. */
+  function onVisibility() {
+    if (hiddenTab()) { stopPoll(); return; }
+    if (S.polling || !pollable()) return;   // a read in flight schedules the next one itself when it ends
+    stopPoll(); pollOnce(S.ep, S.sid, S.detail.session.id);
   }
   async function pollOnce(ep, sid, id) {
     S.timer = null;
-    if (ep !== S.ep || sid !== S.sid || !S.detail || S.detail.session.id !== id) return;
+    if (ep !== S.ep || sid !== S.sid || !S.detail || S.detail.session.id !== id || hiddenTab()) return;
     if (S.busy.size || S.polling) { schedulePoll(); return; }   // a write or another read is on its way: not now
-    S.polling = true; const tok = S.dt, find = S.find, offset = S.offset;
+    S.polling = true; const tok = S.dt;
     try {
+      // the small read first: counts and status only. The rows are read in full only when the numbers or the status moved (or the screen is already known to be out of date).
+      const c = await api("GET", base() + "/" + id + "/count");
+      if (ep !== S.ep || sid !== S.sid || tok !== S.dt || !S.detail || S.detail.session.id !== id) return;
+      const was = S.detail.session;
+      if (!S.stale && c.status === was.status && c.counts.present === was.counts.present && c.counts.eligible === was.counts.eligible) return;   // nothing moved: the rows on the screen are right
+      const find = S.find, offset = S.offset;
       const d = await api("GET", base() + "/" + id + "?find=" + encodeURIComponent(find) + (offset ? "&offset=" + offset : ""));
       if (ep !== S.ep || sid !== S.sid || tok !== S.dt || find !== S.find || offset !== S.offset) return;   // something newer happened: this answer is dropped
       applyLive(d);
@@ -484,5 +499,6 @@
     } finally { S.busy.delete(key); }
   }
 
+  if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("visibilitychange", onVisibility);   // once, here: the page script runs once
   boot().catch(fail);
 })();

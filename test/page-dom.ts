@@ -41,7 +41,7 @@ const asset = (f: string) => readFileSync("public/assets/" + f, "utf8");
 export interface Page {
   root: FEl; app: FEl; who: FEl; status: FEl; win: any; body: FEl; clicked: string[];
   text: () => string; find: (f: (x: FEl) => boolean) => FEl[]; button: (label: string) => FEl; byId: (id: string) => FEl;
-  click: (el: FEl) => Promise<void>; submit: (el: FEl) => Promise<void>; type: (el: FEl, v: string) => void; settle: () => Promise<void>;
+  setVisible: (v: boolean) => void; click: (el: FEl) => Promise<void>; submit: (el: FEl) => Promise<void>; type: (el: FEl, v: string) => void; settle: () => Promise<void>;
   toasts: string[]; requests: Array<{ method: string; path: string; headers: Record<string, string>; body: string | undefined; cache?: string | undefined }>;
 }
 
@@ -58,6 +58,9 @@ export function openPage(o: PageOpts): Page {
   document.createTextNode = (t: string) => new FText(t);
   document.getElementById = (id: string) => all(body, (x) => x.attrs.id === id)[0] ?? null;
   document.body = body; document.head = head;
+  // 0.19.0: the tab's visibility, so a test can hide the page and show it again (the page listens once for "visibilitychange")
+  const vis: Array<() => unknown> = []; document.visibilityState = "visible";
+  document.addEventListener = (ev: string, fn: () => unknown) => { if (ev === "visibilitychange") vis.push(fn); };
   const jar = new Map<string, string>(); const requests: Page["requests"] = []; const toasts: string[] = [];
   const https = o.https ?? false;
   const fetchStub = async (url: string, init: { method?: string; headers?: Record<string, string>; body?: string; cache?: string } = {}) => {
@@ -78,6 +81,7 @@ export function openPage(o: PageOpts): Page {
   win.VL.confirm = async () => true;
   const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 4)); };
   const p: Page = {
+    setVisible: (v) => { document.visibilityState = v ? "visible" : "hidden"; for (const f of vis) f(); },
     root: body, app, who, status, win, body, clicked: [], toasts, requests, settle,
     text: () => textOf(app) + " " + textOf(who),
     find: (f) => all(body, f),

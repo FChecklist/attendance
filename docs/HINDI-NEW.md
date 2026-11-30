@@ -158,7 +158,7 @@ Lines that the Voter List file already had are NOT here: they were carried over 
 | 36 | Self-mark window for this session | इस सत्र के लिए खुद उपस्थिति दर्ज करने की समय-सीमा |
 | 37 | Save for this session | इस सत्र के लिए सहेजिए |
 | 38 | This is a count of marks only. It does not say whether any meeting rule is met. | यह केवल दर्ज उपस्थितियों की गिनती है। इससे यह तय नहीं होता कि बैठक का कोई मापदंड पूरा हुआ या नहीं। |
-| 39 | The count refreshes by itself every 20 seconds while this page is open. | यह पन्ना खुला रहने तक गिनती हर 20 सेकंड में स्वतः ताज़ा होती है। |
+| 39 | The count refreshes by itself every 20 seconds while this page is open and in view. | यह पन्ना खुला और सामने दिखता रहने तक गिनती हर 20 सेकंड में स्वतः ताज़ा होती है। |
 | 40 | This session is closed, so the count no longer changes. | यह सत्र बंद है, इसलिए गिनती अब नहीं बदलेगी। |
 | 41 | Marked present. The list could not be refreshed just now; please press Refresh. | उपस्थिति दर्ज हो गई। सूची अभी ताज़ा नहीं हो सकी; कृपया 'ताज़ा करें' दबाइए। |
 | 42 | Session closed. The list could not be refreshed just now; please press Refresh. | सत्र बंद हो गया। सूची अभी ताज़ा नहीं हो सकी; कृपया 'ताज़ा करें' दबाइए। |
