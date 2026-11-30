@@ -61,12 +61,12 @@ describe("the Hindi file of Attendance", () => {
 describe("the lines a native Hindi reader still has to check", () => {
   const src = read(HI_PATH);
   const blocks = reviewBlocks(src);
-  const carried = blocks.find((b) => b.title.startsWith("version 0.3.3"))!, written = blocks.find((b) => b.title === "version 0.15.0")!;
+  const carried = blocks.find((b) => b.title.startsWith("version 0.3.3"))!, written = blocks.find((b) => b.title === "version 0.15.0")!, stepwise = blocks.find((b) => b.title === "version 0.18.0")!;
 
-  test("there are exactly two lists: the source's of version 0.3.3 (38 lines Attendance still shows) and the one written in version 0.15.0 (97 lines), each numbered 1, 2, 3 ... with no gap", () => {
-    expect(blocks.map((b) => b.title.slice(0, 14).replace(/,$/, ""))).toEqual(["version 0.3.3", "version 0.15.0"]);
-    expect(carried.rows).toHaveLength(38); expect(written.rows).toHaveLength(97);
-    for (const b of [carried, written]) {
+  test("there are exactly three lists: the source's of version 0.3.3 (38 lines Attendance still shows), the one written in version 0.15.0 (97 lines) and the one written in version 0.18.0 (46 lines), each numbered 1, 2, 3 ... with no gap", () => {
+    expect(blocks.map((b) => b.title.slice(0, 14).replace(/,$/, ""))).toEqual(["version 0.3.3", "version 0.15.0", "version 0.18.0"]);
+    expect(carried.rows).toHaveLength(38); expect(written.rows).toHaveLength(97); expect(stepwise.rows).toHaveLength(46);
+    for (const b of [carried, written, stepwise]) {
       expect(b.rows.map((r) => r.n)).toEqual(b.rows.map((_, i) => i + 1));
       expect(new Set(b.rows.map((r) => r.text)).size).toBe(b.rows.length);
       for (const r of b.rows) { expect(hasHindi(r.text), "listed but no Hindi: " + r.text).toBe(true); expect(hindiOf(r.text), r.text).toMatch(DEVANAGARI); }
@@ -74,27 +74,45 @@ describe("the lines a native Hindi reader still has to check", () => {
     // no line is in both lists
     const both = carried.rows.filter((r) => written.rows.some((w) => w.text === r.text));
     expect(both).toEqual([]);
+    expect(stepwise.rows.filter((r) => [...carried.rows, ...written.rows].some((w) => w.text === r.text))).toEqual([]);
   });
 
   test("the lines of the 0.15.0 list are exactly the words and patterns written after it: a line dropped, added or changed fails here", () => {
     const endAt = src.indexOf("// END NEEDS NATIVE REVIEW", src.indexOf("    // NEEDS NATIVE REVIEW (version 0.15.0)")); const after = src.slice(src.indexOf("\n", endAt) + 1);
-    const wordsAfter = [...after.slice(0, after.indexOf("\n  },")).matchAll(/^\s{4}("(?:[^"\\]|\\.)*"):\s*"/gm)].map((m) => JSON.parse(m[1]!) as string);
+    const wordsAfter = [...after.slice(0, after.indexOf("    // ---- written for the stepwise screen")).matchAll(/^\s{4}("(?:[^"\\]|\\.)*"):\s*"/gm)].map((m) => JSON.parse(m[1]!) as string);
     const listedWords = written.rows.map((r) => r.text).filter((t) => Object.prototype.hasOwnProperty.call(hi.words, t));
     expect([...wordsAfter].sort()).toEqual([...listedWords].sort());
     expect(wordsAfter).toHaveLength(85);
     // the rest of the list (12 rows) are English samples of the patterns written after "written for Attendance (version 0.15.0)" in the patterns
-    const patternPart = src.slice(src.indexOf("// ---- written for Attendance (version 0.15.0): the same list as above"));
+    const patternPart = src.slice(src.indexOf("// ---- written for Attendance (version 0.15.0): the same list as above"), src.indexOf("// ---- written for the stepwise screen and the self-mark window (version 0.18.0): the same list as above"));
     const patternCount = [...patternPart.matchAll(/^\s{4}\[\/|^\s{4}\(\(\) => \{/gm)].length;
     expect(patternCount).toBe(12);
     const samples = written.rows.map((r) => r.text).filter((t) => !Object.prototype.hasOwnProperty.call(hi.words, t));
     expect(samples).toHaveLength(12);
-    const newPatterns = hi.patterns.slice(-12);
+    const newPatterns = hi.patterns.slice(-14, -2);   // the last two patterns are the 0.18.0 ones (next test)
     for (const s of samples) expect(newPatterns.filter(([re]) => re.test(s)).length, s).toBeGreaterThan(0);
     for (const [re] of newPatterns) expect(samples.some((s) => re.test(s)), String(re)).toBe(true);
   });
 
+  test("the lines of the 0.18.0 list are exactly the words and patterns written for it: a line dropped, added or changed fails here", () => {
+    const start = src.indexOf("    // END NEEDS NATIVE REVIEW", src.indexOf("    // NEEDS NATIVE REVIEW (version 0.18.0)"));
+    const after = src.slice(src.indexOf("\n", start) + 1);
+    const wordsAfter = [...after.slice(0, after.indexOf("\n  },")).matchAll(/^\s{4}("(?:[^"\\]|\\.)*"):\s*"/gm)].map((m) => JSON.parse(m[1]!) as string);
+    const listedWords = stepwise.rows.map((r) => r.text).filter((x) => Object.prototype.hasOwnProperty.call(hi.words, x));
+    expect([...wordsAfter].sort()).toEqual([...listedWords].sort());
+    expect(wordsAfter).toHaveLength(44);
+    const samples = stepwise.rows.map((r) => r.text).filter((x) => !Object.prototype.hasOwnProperty.call(hi.words, x));
+    expect(samples).toHaveLength(2);
+    const newPatterns = hi.patterns.slice(-2);
+    for (const s of samples) expect(newPatterns.filter(([re]) => re.test(s)).length, s).toBe(1);
+    for (const [re] of newPatterns) expect(samples.some((s) => re.test(s)), String(re)).toBe(true);
+    // the two patterns read "1 hour" and "2 hours" too
+    expect(hindiOf("This session has not started yet. Please try again 1 hour before it starts.")).toMatch(/1 घंटा/);
+    expect(hindiOf("This session started more than 2 hours ago. Please ask the Organizer or a co-organizer to mark you present.")).toMatch(/2 घंटे/);
+  });
+
   test("docs/HINDI-NEW.md lists the same 97 lines, in the same order, and says plainly that no native reader has checked them", () => {
-    const md = read("docs/HINDI-NEW.md");
+    const whole = read("docs/HINDI-NEW.md"); const md = whole.slice(0, whole.indexOf("\n## Version 0.18.0"));
     const rows = [...md.matchAll(/^\| (\d+) \| (.*) \| (.*) \|$/gm)].map((m) => ({ n: Number(m[1]), en: m[2]!.replace(/\\\|/g, "|"), hi: m[3]!.replace(/\\\|/g, "|") }));
     expect(rows).toHaveLength(97);
     expect(rows.map((r) => r.en)).toEqual(written.rows.map((r) => r.text));
@@ -105,6 +123,16 @@ describe("the lines a native Hindi reader still has to check", () => {
     // the file itself makes no such claim either
     expect(/NO line of this file has been read by a native Hindi reader yet/.test(src)).toBe(true);
     expect(/(has|have|was|were) (been )?(read|checked|reviewed) by a native/i.test(src.replace(/NO line of this file has been read by a native Hindi reader yet/, ""))).toBe(false);
+  });
+
+  test("docs/HINDI-NEW.md lists the 46 lines of version 0.18.0 in the same order, with the Hindi they have, and says that no native reader has checked them", () => {
+    const whole = read("docs/HINDI-NEW.md"); const at = whole.indexOf("\n## Version 0.18.0"); expect(at).toBeGreaterThan(0);
+    const md = whole.slice(at);
+    const rows = [...md.matchAll(/^\| (\d+) \| (.*) \| (.*) \|$/gm)].map((m) => ({ n: Number(m[1]), en: m[2]!.replace(/\\\|/g, "|"), hi: m[3]!.replace(/\\\|/g, "|") }));
+    expect(rows).toHaveLength(46);
+    expect(rows.map((r) => r.en)).toEqual(stepwise.rows.map((r) => r.text));
+    for (const r of rows) expect(r.hi, r.en).toBe(hindiOf(r.en));
+    expect(md).toMatch(/NOT reviewed by a native Hindi reader/);
   });
 
   test("the list names the lines Attendance leaves in English on purpose: the two notice lines (no Hindi), and the pages need no key for them", () => {

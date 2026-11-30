@@ -23,7 +23,8 @@ export class FEl extends FNode {
   private add(c: FNode) { c.parent = this; this.kids.push(c); }
   replaceChildren(...k: Array<FNode | string>) { this.kids = []; this.append(...k); }
   remove() { if (this.parent) this.parent.kids = this.parent.kids.filter((x) => x !== this); }
-  focus() {} scrollIntoView() {} showModal() {} close() {}
+  static focused: FEl | null = null;   // AT-4: the element that last had focus() called on it (a test says where keyboard focus went)
+  focus() { FEl.focused = this; } scrollIntoView() {} showModal() {} close() {}
   set textContent(t: string) { this.kids = [new FText(String(t))]; }
   get textContent(): string { return textOf(this); }
   set innerHTML(_v: string) { throw new Error("innerHTML was set: a page must put values in as text"); }
@@ -38,10 +39,10 @@ export const byText = (n: FNode, tag: string, text: string) => all(n, (x) => x.t
 
 const asset = (f: string) => readFileSync("public/assets/" + f, "utf8");
 export interface Page {
-  root: FEl; app: FEl; who: FEl; win: any; body: FEl; clicked: string[];
+  root: FEl; app: FEl; who: FEl; status: FEl; win: any; body: FEl; clicked: string[];
   text: () => string; find: (f: (x: FEl) => boolean) => FEl[]; button: (label: string) => FEl; byId: (id: string) => FEl;
   click: (el: FEl) => Promise<void>; submit: (el: FEl) => Promise<void>; type: (el: FEl, v: string) => void; settle: () => Promise<void>;
-  toasts: string[]; requests: Array<{ method: string; path: string; headers: Record<string, string>; body: string | undefined }>;
+  toasts: string[]; requests: Array<{ method: string; path: string; headers: Record<string, string>; body: string | undefined; cache?: string | undefined }>;
 }
 
 export interface PageOpts { script: "attendance.js" | "attend.js"; env: Env; now: () => number; path?: string; https?: boolean; hash?: string; ip?: string; after?: (r: { method: string; path: string; body: string | undefined }) => Promise<void> | void }
@@ -51,17 +52,18 @@ export function openPage(o: PageOpts): Page {
   const document: any = {};
   const mk = (tag: string) => Object.assign(new FEl(), { tag });
   const body = mk("body"), app = Object.assign(mk("main"), { attrs: { id: "app" } }), who = Object.assign(mk("div"), { attrs: { id: "who" } }), head = mk("head");
-  body.append(who, app);
+  const status = Object.assign(mk("div"), { attrs: { id: "status", role: "status", class: "sr" } });
+  body.append(who, status, app);
   document.createElement = (t: string) => { const e = mk(t); if (t === "select") Object.defineProperty(e, "value", { get() { const sel = e.kids.find((k) => k instanceof FEl && k.selected) ?? e.kids[0]; return sel instanceof FEl ? sel.value || sel.textContent : ""; }, set(v: string) { for (const k of e.kids) if (k instanceof FEl) k.selected = (k.value || k.textContent) === v; }, configurable: true }); return e; };
   document.createTextNode = (t: string) => new FText(t);
   document.getElementById = (id: string) => all(body, (x) => x.attrs.id === id)[0] ?? null;
   document.body = body; document.head = head;
   const jar = new Map<string, string>(); const requests: Page["requests"] = []; const toasts: string[] = [];
   const https = o.https ?? false;
-  const fetchStub = async (url: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) => {
+  const fetchStub = async (url: string, init: { method?: string; headers?: Record<string, string>; body?: string; cache?: string } = {}) => {
     const headers: Record<string, string> = { "cf-connecting-ip": o.ip ?? "10.9.9.9", ...(init.headers ?? {}) };
     if (jar.size) headers.cookie = [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
-    requests.push({ method: (init.method ?? "GET").toUpperCase(), path: url, headers: { ...(init.headers ?? {}) }, body: init.body });
+    requests.push({ method: (init.method ?? "GET").toUpperCase(), path: url, headers: { ...(init.headers ?? {}) }, body: init.body, cache: init.cache });
     const res = await handle(new Request((https ? "https://t.local" : "http://t.local") + url, { method: init.method ?? "GET", headers, ...(init.body === undefined ? {} : { body: init.body }) }), o.env, o.now());
     if (o.after) await o.after({ method: (init.method ?? "GET").toUpperCase(), path: url, body: init.body });   // a test can hold an answer back (the server has already done its work)
     const sc = res.headers.get("set-cookie"); const m = sc ? /^(att|attm)=([0-9a-f]*);/.exec(sc) : null; if (m) { if (m[2]) jar.set(m[1]!, m[2]); else jar.delete(m[1]!); }
@@ -76,7 +78,7 @@ export function openPage(o: PageOpts): Page {
   win.VL.confirm = async () => true;
   const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 4)); };
   const p: Page = {
-    root: body, app, who, win, body, clicked: [], toasts, requests, settle,
+    root: body, app, who, status, win, body, clicked: [], toasts, requests, settle,
     text: () => textOf(app) + " " + textOf(who),
     find: (f) => all(body, f),
     byId: (id) => { const e = all(body, (x) => x.attrs.id === id)[0]; if (!e) throw new Error("no element with id " + id); return e; },

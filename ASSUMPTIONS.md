@@ -32,3 +32,4 @@ Each line says what was assumed, where the code or a test holds it, and whether 
 - **Everything here is untested on the real platform.** No real D1, Cloudflare Pages, Turnstile, mail provider or browser has been used; `docs/OPEN-FINDINGS.md` lists what the audits could not verify.
 
 - **Numbering (A12).** A12 is **0.17.0**, the next number after 0.16.0; the release date stays blank.
+- **Numbering (AT-4).** The first slice of AT-4 is **0.18.0**, the next number after 0.17.0; the release date stays blank. The self-mark window is a setting with today's values as the default (15 minutes before, 12 hours after) and bounds the server checks (0 to 1440 and 15 to 2880 minutes); the bounds are this slice's own choice and can be changed in one place (`WINDOW_BOUNDS`).

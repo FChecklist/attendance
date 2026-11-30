@@ -1,10 +1,16 @@
 {
   "product": "attendance",
-  "version": "0.17.0",
-  "commit": "81c955c9",
+  "version": "0.18.0",
+  "commit": "f335b403",
   "releasedAt": null,
   "releasedAtIST": "not deployed yet",
   "changes": [
+    {
+      "version": "0.18.0",
+      "releasedAt": null,
+      "commit": "f335b403",
+      "notes": "AT-4, first slice: the team screen goes in five steps (the list, the sessions, show the list and mark attendance, the count live, close and download the sheet), each with a status. Marking a person and closing a session now each have a second step on the page before anything is sent. The list is paged and can be searched by flat, and by name or e-mail ID for the Organizer. The time in which a voter can mark themselves present in an online session is now a setting the Organizer can type for a session or for the whole list; if nothing is typed it stays 15 minutes before the start until 12 hours after it. The server checks the numbers. Nothing is mailed. Not deployed yet."
+    },
     {
       "version": "0.17.0",
       "releasedAt": null,

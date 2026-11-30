@@ -113,3 +113,56 @@ Lines that the Voter List file already had are NOT here: they were carried over 
 - The page `<title>`, the brand name `Townhall Records` and the text inside `<noscript>` (it shows only when scripts are off, and then no language file runs).
 - The messages of the library files `src/checkin.ts`, `src/quorum.ts` and `src/params.ts`: they have no route and no screen (README, KNOWLEDGE); they are for a program that calls the library. The e-mails the server sends, the CSV sheet, and the template file are files, not pages, and are in English.
 - `attendRefused` in `src/error-messages.ts` is an exported function nothing calls; `attendRefusal` is the one the upload uses (it has a Hindi pattern, line 97 above).
+
+## Version 0.18.0 (AT-4): the stepwise screen and the self-mark window
+
+**Status: NOT reviewed by a native Hindi reader.** Written by the builder of AT-4 in the same plain, gentle "आप" form as the lines above (no possessive word, no word of consent or agreement). The English is the line the page or the server really writes. Rows 45 and 46 are English samples of two patterns (a length of time such as "30 minutes", "1 hour" or "2 hours" is read from the sentence). Each row is also listed in `public/assets/lang/hi.js` (block `NEEDS NATIVE REVIEW (version 0.18.0)`), and a test keeps the three lists together.
+
+| # | English | Hindi (for checking) |
+|---|---|---|
+| 1 | You are signed out. | आप साइन आउट हो गए हैं। |
+| 2 | Step 3. Show the list and mark attendance | चरण 3. सूची दिखाइए और उपस्थिति दर्ज कीजिए |
+| 3 | Count | गिनती |
+| 4 | Step 4. See the count live | चरण 4. गिनती सीधे देखिए |
+| 5 | Close | बंद करें |
+| 6 | Step 5. Close the attendance and download | चरण 5. उपस्थिति बंद कीजिए और डाउनलोड कीजिए |
+| 7 | Chosen: | चुनी गई सूची: |
+| 8 | No list is chosen yet. | अभी कोई सूची नहीं चुनी गई है। |
+| 9 | Set for this session. | यह इसी सत्र के लिए तय की गई है। |
+| 10 | Set for the list. | यह पूरी सूची के लिए तय की गई है। |
+| 11 | The built-in values are used. | पहले से तय मान इस्तेमाल हो रहे हैं। |
+| 12 | Whole minutes only. Left empty, the built-in values are used. | केवल पूरे मिनट लिखिए। खाली छोड़ने पर पहले से तय मान इस्तेमाल होंगे। |
+| 13 | Whole minutes only. Left empty, the setting of the list is used, and if it has none, the built-in values. | केवल पूरे मिनट लिखिए। खाली छोड़ने पर सूची की सेटिंग इस्तेमाल होगी, और उसमें कुछ तय न हो तो पहले से तय मान। |
+| 14 | Minutes before the start | शुरू होने से पहले के मिनट |
+| 15 | Minutes after the start | शुरू होने के बाद के मिनट |
+| 16 | Self-mark window for the whole list | पूरी सूची के लिए खुद उपस्थिति दर्ज करने की समय-सीमा |
+| 17 | Save for the list | सूची के लिए सहेजिए |
+| 18 | The window is saved. | समय-सीमा सहेज ली गई है। |
+| 19 | Self-mark window (optional) | खुद उपस्थिति दर्ज करने की समय-सीमा (ज़रूरी नहीं) |
+| 20 | By the team | टीम द्वारा |
+| 21 | By e-mail code | ई-मेल कोड से |
+| 22 | No, go back | नहीं, वापस जाइए |
+| 23 | This list may be out of date. Please press Refresh. | यह सूची पुरानी हो सकती है। कृपया 'ताज़ा करें' दबाइए। |
+| 24 | Refresh | ताज़ा करें |
+| 25 | Showing | दिखा रहे हैं |
+| 26 | to | से |
+| 27 | of | में से |
+| 28 | Nobody matches. | कोई नहीं मिला। |
+| 29 | Flat / House / Member ID, Name or E-mail ID | फ़्लैट / मकान / सदस्य आईडी, नाम या ई-मेल आईडी |
+| 30 | Mark this person present? | इस व्यक्ति की उपस्थिति दर्ज करें? |
+| 31 | Please check the person. A mark is kept in the signed log and cannot be taken back. | कृपया व्यक्ति को जाँच लीजिए। उपस्थिति हस्ताक्षरित लॉग में रखी जाती है और वापस नहीं ली जा सकती। |
+| 32 | Yes, mark present | हाँ, उपस्थित दर्ज करें |
+| 33 | How marked | कैसे दर्ज हुई |
+| 34 | Previous page | पिछला पन्ना |
+| 35 | Next page | अगला पन्ना |
+| 36 | Self-mark window for this session | इस सत्र के लिए खुद उपस्थिति दर्ज करने की समय-सीमा |
+| 37 | Save for this session | इस सत्र के लिए सहेजिए |
+| 38 | This is a count of marks only. It does not say whether any meeting rule is met. | यह केवल दर्ज उपस्थितियों की गिनती है। इससे यह तय नहीं होता कि बैठक का कोई मापदंड पूरा हुआ या नहीं। |
+| 39 | The count refreshes by itself every 20 seconds while this page is open. | यह पन्ना खुला रहने तक गिनती हर 20 सेकंड में स्वतः ताज़ा होती है। |
+| 40 | This session is closed, so the count no longer changes. | यह सत्र बंद है, इसलिए गिनती अब नहीं बदलेगी। |
+| 41 | Marked present. The list could not be refreshed just now; please press Refresh. | उपस्थिति दर्ज हो गई। सूची अभी ताज़ा नहीं हो सकी; कृपया 'ताज़ा करें' दबाइए। |
+| 42 | Session closed. The list could not be refreshed just now; please press Refresh. | सत्र बंद हो गया। सूची अभी ताज़ा नहीं हो सकी; कृपया 'ताज़ा करें' दबाइए। |
+| 43 | Please type whole minutes: from 0 to 1440 before the start, and from 15 to 2880 after it. | कृपया पूरे मिनट लिखिए: शुरू होने से पहले 0 से 1440 तक, और बाद में 15 से 2880 तक। |
+| 44 | This session has not started yet. Please try again when it starts. | यह सत्र अभी शुरू नहीं हुआ है। कृपया शुरू होने पर फिर कोशिश कीजिए। |
+| 45 | This session has not started yet. Please try again 30 minutes before it starts. | यह सत्र अभी शुरू नहीं हुआ है। कृपया शुरू होने से 30 मिनट पहले फिर कोशिश कीजिए। |
+| 46 | This session started more than 30 minutes ago. Please ask the Organizer or a co-organizer to mark you present. | यह सत्र 30 मिनट से भी पहले शुरू हुआ था। कृपया आयोजक या सह-आयोजक से उपस्थिति दर्ज करने को कहिए। |

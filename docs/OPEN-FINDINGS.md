@@ -133,3 +133,12 @@ Each of these was said by one or more audits; none has been done.
 - The public counts and the file have no per-place limit; the present route has one. Not run on real Cloudflare (cache and `Vary` behaviour there is not observed).
 - V2 (switching Meetings, Elections and Results) is not done; the Voter List side was not re-read.
 - A shared `SERVICE_KEY` for all callers; no rotation or per-caller key.
+
+## AT-4, first slice (0.18.0), open
+- The quorum is only a count of marks ("present of eligible"). A threshold from a meeting's rules is not set or checked here; it stays the caller's (the library, README).
+- The screen keys a person on flat plus e-mail ID (the server's `person_key`), because one e-mail ID can be on several flats; it shows the e-mail ID and the flat but does not mark by e-mail ID alone.
+- The 46 new Hindi lines (`docs/HINDI-NEW.md`, section 0.18.0) are not read by a native reader. A refusal that names a typed length is built from a pattern.
+- The page was run only on the fake document of the tests (real scripts, real router, no real browser): focus, the held-key behaviour, the live region and the 44 px boxes are not observed in a real browser or with a screen reader. The held-key guard cancels a repeated key on "Yes" and puts focus on "No"; a browser that fires a click for a held Space on a focused button is not observed.
+- The live count reads the whole session again every 20 seconds (the server reads the whole list for the count). Not measured for a list near the 6000-person limit.
+- Whether a window can be changed for an online session that has already started is allowed (the Organizer may widen it after the start); it is logged but there is no "who changed it" screen.
+- The window bounds (0 to 1440 and 15 to 2880 minutes) are this slice's choice; the owner has not confirmed them.

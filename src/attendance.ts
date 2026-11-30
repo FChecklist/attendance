@@ -16,7 +16,7 @@
 // Not here: the roster upload and the template (A8: src/roster.ts, src/template.ts), the public cache rules (A12), the erase route.
 import { commit, guardChanged, guardExists, guardMissing, pseudonym, staffActor } from "./audit";
 import { uid, type D1Stmt, type Env } from "./db";
-import { ERR, MODE_WORDS } from "./error-messages";
+import { ERR, MODE_WORDS, tooEarlyText, tooLateText } from "./error-messages";
 import { HttpError } from "./errors";
 import { addressOf } from "./person";
 import { roleOf, type Role } from "./team";
@@ -27,12 +27,15 @@ import { squeeze } from "./vendor/text";
 
 export const MODES = ["in_person", "online", "offline"] as const;
 export type Mode = (typeof MODES)[number];
-const SELF_MARK_LATE_MS = 12 * 3_600_000; // and until 12 hours after it starts
-const SELF_MARK_EARLY_MS = 15 * 60_000; // a voter can mark themselves from 15 minutes before the start
+// AT-4: the self-mark window is a setting. These are today's values, used when neither the session nor the list has one: from 15 minutes before the start until 720 minutes (12 hours) after it.
+export const WINDOW_DEFAULT = { earlyMin: 15, lateMin: 720 } as const;
+/** The bounds the server checks (whole minutes, both ends included). The database CHECKs in migrations/0003 say the same. */
+export const WINDOW_BOUNDS = { earlyMin: [0, 1440], lateMin: [15, 2880] } as const;
+const SEARCH_PAGE = 50;   // people per page on the team screen
 
 export interface ListRow { id: string; name: string; tz_offset_min: number; erased_at: number | null }
 export interface StaffCtx { env: Env; now: number; email: string; role: Role; list: ListRow }
-interface SessionRow { id: string; list_id: string; snapshot_id: string; title: string; starts_at: number; place: string; mode: Mode; status: "open" | "closed"; created_by: string; created_at: number; closed_at: number | null }
+interface SessionRow { id: string; list_id: string; snapshot_id: string; title: string; starts_at: number; place: string; mode: Mode; status: "open" | "closed"; created_by: string; created_at: number; closed_at: number | null; self_early_min: number | null; self_late_min: number | null }
 interface PersonRow { person_key: string; unit: string; name: string; email_id: string }
 
 /** What each role may do. The Organizer may do everything. A co-organizer sees the session and marks people, with names and e-mail IDs partly hidden (the rule of the Voter List). */
@@ -103,6 +106,25 @@ const viewSession = (s: SessionRow, tz: number, c: { eligible: number; present: 
   id: s.id, ...(withText ? { title: s.title } : {}), startsAt: msToLocal(s.starts_at, tz), ...(withText ? { place: s.place } : {}), mode: s.mode, modeText: MODE_WORDS[s.mode], status: s.status, closedAt: s.closed_at, counts: c,
 });
 
+/** A number of whole minutes inside the bounds, or null for "not set here" (missing, null or an empty box). Anything else is refused in the plain words, never rounded. */
+function minutesOrNull(v: unknown, [lo, hi]: readonly [number, number]): number | null {
+  if (v === undefined || v === null || (typeof v === "string" && v.trim() === "")) return null;
+  const n = typeof v === "number" ? v : typeof v === "string" && /^\d{1,5}$/.test(v.trim()) ? Number(v.trim()) : NaN;
+  if (!Number.isInteger(n) || n < lo || n > hi) throw new HttpError(400, ERR.badWindow, "bad_window");
+  return n;
+}
+export interface WindowInput { selfMarkEarlyMin?: unknown; selfMarkLateMin?: unknown }
+const windowInput = (i: WindowInput) => ({ early: minutesOrNull(i.selfMarkEarlyMin, WINDOW_BOUNDS.earlyMin), late: minutesOrNull(i.selfMarkLateMin, WINDOW_BOUNDS.lateMin) });
+type From = "session" | "list" | "default";
+/** The window a session has right now: the session's own value, else the list's, else today's value. `from` says which one each number came from. */
+async function windowOf(env: Env, s: SessionRow) {
+  const l = await env.DB.prepare("SELECT self_early_min, self_late_min FROM att_lists WHERE id = ?").bind(s.list_id).first<{ self_early_min: number | null; self_late_min: number | null }>();
+  const pick = (own: number | null, list: number | null | undefined, d: number): { v: number; from: From } => (own !== null ? { v: own, from: "session" } : list !== null && list !== undefined ? { v: list, from: "list" } : { v: d, from: "default" });
+  const e = pick(s.self_early_min, l?.self_early_min, WINDOW_DEFAULT.earlyMin), t = pick(s.self_late_min, l?.self_late_min, WINDOW_DEFAULT.lateMin);
+  return { earlyMin: e.v, lateMin: t.v, earlyFrom: e.from, lateFrom: t.from };
+}
+const windowRules = () => ({ defaults: WINDOW_DEFAULT, bounds: WINDOW_BOUNDS });
+
 async function sessionOf(env: Env, listId: string, id: string): Promise<SessionRow> {
   const s = await env.DB.prepare("SELECT * FROM att_sessions WHERE list_id = ? AND id = ?").bind(listId, id).first<SessionRow>();
   if (!s) throw new HttpError(404, ERR.notFound, "not_found");
@@ -112,7 +134,7 @@ async function sessionOf(env: Env, listId: string, id: string): Promise<SessionR
 /** Free text shown on public pages: control characters are removed before anything else. */
 export const noControls = (v: unknown) => String(v ?? "").replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g, "");
 
-export interface SessionInput { title?: unknown; startsAt?: unknown; place?: unknown; mode?: unknown }
+export interface SessionInput extends WindowInput { title?: unknown; startsAt?: unknown; place?: unknown; mode?: unknown }
 
 export async function createSession(ctx: StaffCtx, input: SessionInput) {
   need(ctx, "attendSetup");
@@ -121,14 +143,15 @@ export async function createSession(ctx: StaffCtx, input: SessionInput) {
   noContactDetails(title, "the title"); noContactDetails(place, "the place");
   if (!(MODES as readonly string[]).includes(String(input.mode))) throw new HttpError(400, ERR.badMode, "bad_mode");
   const at = localToMs(String(input.startsAt ?? ""), ctx.list.tz_offset_min); if (at === null) throw new HttpError(400, ERR.badTime, "bad_time");
+  const win = windowInput(input);   // AT-4: optional; none given = the session follows the list's value, or today's
   const snapshotId = await newestSnapshot(ctx.env, ctx.list.id);   // a session runs on a frozen list only (decision D3)
   if (!snapshotId) throw new HttpError(409, ERR.noFrozenList, "no_snapshot");
   const id = uid("att");
   let seq: number;
   try {
     seq = await commit(ctx.env, ctx.list.id, [
-      ctx.env.DB.prepare("INSERT INTO att_sessions (id, list_id, snapshot_id, title, starts_at, place, mode, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)").bind(id, ctx.list.id, snapshotId, title, at, place, String(input.mode), await pseudonym(ctx.env, ctx.email), ctx.now),
-    ], "attendance.session_created", await staffActor(ctx.env, ctx.email, ctx.role), { session: id, mode: String(input.mode) }, ctx.now);
+      ctx.env.DB.prepare("INSERT INTO att_sessions (id, list_id, snapshot_id, title, starts_at, place, mode, status, created_by, created_at, self_early_min, self_late_min) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)").bind(id, ctx.list.id, snapshotId, title, at, place, String(input.mode), await pseudonym(ctx.env, ctx.email), ctx.now, win.early, win.late),
+    ], "attendance.session_created", await staffActor(ctx.env, ctx.email, ctx.role), { session: id, mode: String(input.mode), ...(win.early !== null ? { earlyMin: win.early } : {}), ...(win.late !== null ? { lateMin: win.late } : {}) }, ctx.now);
   } catch (e) { if (isErased(e)) throw erasedError(); throw e; }
   const s = await sessionOf(ctx.env, ctx.list.id, id);
   return { session: viewSession(s, ctx.list.tz_offset_min, await counts(ctx.env, s)), audit: seq };
@@ -145,16 +168,19 @@ type MarkRow = { person_key: string; method: string; marked_at: number; unit_at_
 const marksOf = async (env: Env, sessionId: string) => new Map((await env.DB.prepare("SELECT person_key, method, marked_at, unit_at_mark FROM att_marks WHERE session_id = ?").bind(sessionId).all<MarkRow>()).results.map((m) => [m.person_key, m]));
 
 /** One session for the team: counts, who is present (masked for a co-organizer), which view this is, and a find box. The Organizer finds a person by flat / member ID or name; a co-organizer by flat / member ID only, because a name typed into the box must not show which row holds it. */
-export async function openSession(ctx: StaffCtx, id: string, find = "") {
+export async function openSession(ctx: StaffCtx, id: string, find = "", offset = 0) {
   need(ctx, "view");
   const s = await sessionOf(ctx.env, ctx.list.id, id);
   const full = seesFull(ctx);
   const marks = await marksOf(ctx.env, id);
   const q = squeeze(find).toLowerCase();
   const lines = await roll(ctx.env, s);
-  const shown = lines.filter((l) => !q || l.unit.toLowerCase().includes(q) || (full && l.name.toLowerCase().includes(q))).slice(0, 50)
+  // AT-4: only the Organizer finds by name or e-mail ID (a co-organizer sees both masked, so a match on them would tell which row holds a typed name or address). The list is paged: `page` says where this page is.
+  const matches = lines.filter((l) => !q || l.unit.toLowerCase().includes(q) || (full && (l.name.toLowerCase().includes(q) || l.email_id.toLowerCase().includes(q))));
+  const at = Number.isInteger(offset) && offset > 0 ? Math.min(offset, matches.length) : 0;
+  const shown = matches.slice(at, at + SEARCH_PAGE)
     .map((l) => ({ voterId: l.person_key, unit: marks.get(l.person_key)?.unit_at_mark ?? l.unit, name: full ? l.name : maskName(l.name), email: full ? l.email_id : maskEmail(l.email_id), present: marks.has(l.person_key), method: marks.get(l.person_key)?.method ?? null, markedAt: marks.get(l.person_key)?.marked_at ?? null }));
-  return { session: viewSession(s, ctx.list.tz_offset_min, { eligible: lines.length, present: marks.size }), people: shown, view: viewOf(ctx) };
+  return { session: viewSession(s, ctx.list.tz_offset_min, { eligible: lines.length, present: marks.size }), people: shown, view: viewOf(ctx), page: { offset: at, size: SEARCH_PAGE, total: matches.length, hasMore: at + SEARCH_PAGE < matches.length }, window: await windowOf(ctx.env, s), windowRules: windowRules() };
 }
 
 /** A cell that a spreadsheet could read as a formula (after white space or an invisible character too) is written as text, with a leading apostrophe. The vendored CSV writer does the same for the plain case; this is the wider rule, applied first to every cell. */
@@ -241,8 +267,9 @@ export async function markSelf(env: Env, now: number, list: ListRow, email: stri
   notErased(list);
   const s = await sessionOf(env, list.id, sessionId);
   if (s.mode !== "online") throw new HttpError(403, ERR.notOnline, "not_online");
-  if (now < s.starts_at - SELF_MARK_EARLY_MS) throw new HttpError(403, ERR.tooEarly, "too_early");
-  if (now > s.starts_at + SELF_MARK_LATE_MS) throw new HttpError(403, ERR.tooLate, "too_late");
+  const win = await windowOf(env, s);   // read at the moment of the mark, so a changed window counts from the next press
+  if (now < s.starts_at - win.earlyMin * 60_000) throw new HttpError(403, tooEarlyText(win.earlyMin), "too_early");
+  if (now > s.starts_at + win.lateMin * 60_000) throw new HttpError(403, tooLateText(win.lateMin), "too_late");
   const who = addressOf(email);
   const mine = who ? await markableByEmail(env, s, who) : [];
   if (!mine.length) throw new HttpError(403, ERR.emailNotOnList, "not_on_list");
@@ -251,6 +278,37 @@ export async function markSelf(env: Env, now: number, list: ListRow, email: stri
   if (!line) throw new HttpError(400, ERR.whichOne, "which_one");
   const r = await mark(env, list, s, line.person_key, "email", who!, "voter", now);
   return { ...r, counts: await counts(env, s) };
+}
+
+/** AT-4: what the list's own window setting says (the Organizer or a co-organizer may look). `earlyMin` and `lateMin` are null where the list has none and today's value is used. */
+export async function listWindow(ctx: StaffCtx) {
+  need(ctx, "view");
+  const l = await ctx.env.DB.prepare("SELECT self_early_min, self_late_min FROM att_lists WHERE id = ?").bind(ctx.list.id).first<{ self_early_min: number | null; self_late_min: number | null }>();
+  return { window: { earlyMin: l?.self_early_min ?? null, lateMin: l?.self_late_min ?? null }, ...windowRules() };
+}
+/** AT-4: the Organizer sets the list's window (both numbers are replaced together; an empty one goes back to today's value). It applies to every session of the list that has no value of its own, from the next mark. */
+export async function setListWindow(ctx: StaffCtx, input: WindowInput) {
+  need(ctx, "attendSetup");
+  const w = windowInput(input);
+  try {
+    await commit(ctx.env, ctx.list.id, [
+      ctx.env.DB.prepare("UPDATE att_lists SET self_early_min = ?, self_late_min = ? WHERE id = ? AND erased_at IS NULL").bind(w.early, w.late, ctx.list.id), guardChanged(ctx.env, ERR.erased),
+    ], "attendance.window_set", await staffActor(ctx.env, ctx.email, ctx.role), { scope: "list", earlyMin: w.early, lateMin: w.late }, ctx.now);
+  } catch (e) { if (isErased(e)) throw erasedError(); throw e; }
+  return { window: { earlyMin: w.early, lateMin: w.late }, ...windowRules() };
+}
+/** AT-4: the Organizer sets the window of one session that is still open (both numbers replaced together; an empty one follows the list). A closed session keeps what it had. */
+export async function setSessionWindow(ctx: StaffCtx, sessionId: string, input: WindowInput) {
+  need(ctx, "attendSetup");
+  const w = windowInput(input);
+  const s = await sessionOf(ctx.env, ctx.list.id, sessionId);
+  if (s.status !== "open") throw new HttpError(409, ERR.closed, "closed");
+  try {
+    await commit(ctx.env, ctx.list.id, [
+      ctx.env.DB.prepare("UPDATE att_sessions SET self_early_min = ?, self_late_min = ? WHERE id = ? AND status = 'open'").bind(w.early, w.late, s.id), guardChanged(ctx.env, ERR.closedMeanwhile),
+    ], "attendance.window_set", await staffActor(ctx.env, ctx.email, ctx.role), { scope: "session", session: s.id, earlyMin: w.early, lateMin: w.late }, ctx.now);
+  } catch (e) { if (isErased(e)) throw erasedError(); throw e; }
+  return { window: await windowOf(ctx.env, await sessionOf(ctx.env, ctx.list.id, s.id)), ...windowRules() };
 }
 
 export async function closeSession(ctx: StaffCtx, sessionId: string) {

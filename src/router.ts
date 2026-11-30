@@ -5,7 +5,7 @@
 // Rules kept from the source: a write (anything but GET and HEAD) needs the header `x-att: 1` (a form on another site cannot set it) and, when the browser sends an Origin, the same host (CSRF);
 // every answer is `no-store` with the usual security headers; cookies are HttpOnly, SameSite=Strict and Secure (test mode alone drops Secure, and test mode is refused on https: src/mode.ts).
 // The cookie names are `att` (staff) and `attm` (member); Voter List's cookies are never read. A body that is not an HttpError ends as a plain 500 with no detail, and the log says nothing but a fixed line.
-import { closeSession, createSession, listSessions, markByTeam, markSelf, myRows, openSession, publicSession, publicSessions, sheetCsv, staffCtx, type ListRow, type StaffCtx } from "./attendance";
+import { closeSession, createSession, listSessions, listWindow, markByTeam, markSelf, myRows, openSession, publicSession, publicSessions, setListWindow, setSessionWindow, sheetCsv, staffCtx, type ListRow, type StaffCtx } from "./attendance";
 import { pseudonym } from "./audit";
 import { checkTurnstile, COOKIE_MEMBER, COOKIE_STAFF, endSession, MEMBER_SESSION_MS, rateLimit, sessionFrom, startCode, STAFF_SESSION_MS, verifyCode, type Session } from "./auth";
 import type { Env } from "./db";
@@ -158,7 +158,11 @@ route("POST", "/api/v/:slug/attendance/:aid/here", async (r) => {
 });
 route("POST", "/api/lists/:sid/attendance/sessions", async (r) => json(await createSession(await staffAny(r), await r.body()), 201));
 route("GET", "/api/lists/:sid/attendance/sessions", async (r) => json(await listSessions(await staffAny(r))));
-route("GET", "/api/lists/:sid/attendance/sessions/:aid", async (r) => json(await openSession(await staffAny(r), r.params.aid!, r.url.searchParams.get("find") ?? "")));
+route("GET", "/api/lists/:sid/attendance/sessions/:aid", async (r) => json(await openSession(await staffAny(r), r.params.aid!, (r.url.searchParams.get("find") ?? "").slice(0, 60), Number(r.url.searchParams.get("offset") ?? 0))));
+// AT-4: the self-mark window as a setting. The list's value (GET shows it to the team, POST is the Organizer's) and one open session's value (Organizer).
+route("GET", "/api/lists/:sid/attendance/window", async (r) => json(await listWindow(await staffAny(r))));
+route("POST", "/api/lists/:sid/attendance/window", async (r) => { const c = await staffAny(r); return json(await setListWindow(c, await r.body())); });
+route("POST", "/api/lists/:sid/attendance/sessions/:aid/window", async (r) => { const c = await staffAny(r); return json(await setSessionWindow(c, r.params.aid!, await r.body())); });
 route("GET", "/api/lists/:sid/attendance/sessions/:aid/sheet.csv", async (r) => { const x = await sheetCsv(await staffAny(r), r.params.aid!); return csv(x.body, x.type, x.filename); });
 route("POST", "/api/lists/:sid/attendance/sessions/:aid/mark", async (r) => { const c = await staffAny(r); const b = await r.body(); return json(await markByTeam(c, r.params.aid!, b.voterId)); });
 route("POST", "/api/lists/:sid/attendance/sessions/:aid/close", async (r) => { const c = await staffAny(r); await r.body(); return json(await closeSession(c, r.params.aid!)); });
