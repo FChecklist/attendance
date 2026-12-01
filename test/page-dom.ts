@@ -41,11 +41,16 @@ const asset = (f: string) => readFileSync("public/assets/" + f, "utf8");
 export interface Page {
   root: FEl; app: FEl; who: FEl; status: FEl; win: any; body: FEl; clicked: string[];
   text: () => string; find: (f: (x: FEl) => boolean) => FEl[]; button: (label: string) => FEl; byId: (id: string) => FEl;
-  click: (el: FEl) => Promise<void>; submit: (el: FEl) => Promise<void>; type: (el: FEl, v: string) => void; settle: () => Promise<void>;
+  setVisible: (v: boolean) => void; click: (el: FEl) => Promise<void>; submit: (el: FEl) => Promise<void>; type: (el: FEl, v: string) => void; settle: () => Promise<void>;
   toasts: string[]; requests: Array<{ method: string; path: string; headers: Record<string, string>; body: string | undefined; cache?: string | undefined }>;
 }
 
 export interface PageOpts { script: "attendance.js" | "attend.js"; env: Env; now: () => number; path?: string; https?: boolean; hash?: string; ip?: string; after?: (r: { method: string; path: string; body: string | undefined }) => Promise<void> | void }
+
+/** The 20-second poll timer of a page goes through here. A test that wants to count or fire the timers of ITS pages sets `on`; a page it does not own gets `undefined` back and uses the real timer.
+ *  Why not patch the global setTimeout: `bun test ./test` runs every file in one process, so a page left open by an earlier file (its real 20-second timer, or a read that ends late) would set a timer
+ *  through the patched global too, and be counted as a timer of the test that is running. Timers are therefore the page's own (parameters of its script), never the global ones. */
+export const timerHook: { on: null | { set(p: Page, f: () => unknown): number | undefined; clear(p: Page, id: unknown): boolean } } = { on: null };
 
 /** Load the real scripts on the fake page. Requests go to the real router with `env`; `now()` is the clock of the test. */
 export function openPage(o: PageOpts): Page {
@@ -58,6 +63,9 @@ export function openPage(o: PageOpts): Page {
   document.createTextNode = (t: string) => new FText(t);
   document.getElementById = (id: string) => all(body, (x) => x.attrs.id === id)[0] ?? null;
   document.body = body; document.head = head;
+  // 0.19.0: the tab's visibility, so a test can hide the page and show it again (the page listens once for "visibilitychange")
+  const vis: Array<() => unknown> = []; document.visibilityState = "visible";
+  document.addEventListener = (ev: string, fn: () => unknown) => { if (ev === "visibilitychange") vis.push(fn); };
   const jar = new Map<string, string>(); const requests: Page["requests"] = []; const toasts: string[] = [];
   const https = o.https ?? false;
   const fetchStub = async (url: string, init: { method?: string; headers?: Record<string, string>; body?: string; cache?: string } = {}) => {
@@ -71,13 +79,16 @@ export function openPage(o: PageOpts): Page {
   };
   const win: any = {};
   const location = { pathname: o.path ?? "/attendance/", hash: o.hash ?? "", hostname: "t.local", origin: "http://t.local" };
-  const run = (f: string) => new Function("window", "document", "Element", "Node", "location", "fetch", "matchMedia", "localStorage", asset(f))(win, document, FEl, FNode, location, fetchStub, () => ({ matches: true }), undefined);
+  const pageSetTimeout = (f: () => unknown, ms?: number, ...a: unknown[]) => { if (ms === 20000 && timerHook.on) { const i = timerHook.on.set(p, f); if (i !== undefined) return i; } return (globalThis.setTimeout as any)(f, ms, ...a); };
+  const pageClearTimeout = (i: unknown) => { if (typeof i === "number" && timerHook.on?.clear(p, i)) return; (globalThis.clearTimeout as any)(i); };
+  const run = (f: string) => new Function("window", "document", "Element", "Node", "location", "fetch", "matchMedia", "localStorage", "setTimeout", "clearTimeout", asset(f))(win, document, FEl, FNode, location, fetchStub, () => ({ matches: true }), undefined, pageSetTimeout, pageClearTimeout);
   FEl.prototype.append = ORIGINAL_APPEND;
   run("ui.js"); run("steps.js");
   win.VL.toast = (m: string) => { toasts.push(m); };
   win.VL.confirm = async () => true;
   const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 4)); };
   const p: Page = {
+    setVisible: (v) => { document.visibilityState = v ? "visible" : "hidden"; for (const f of vis) f(); },
     root: body, app, who, status, win, body, clicked: [], toasts, requests, settle,
     text: () => textOf(app) + " " + textOf(who),
     find: (f) => all(body, f),

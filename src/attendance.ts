@@ -87,6 +87,9 @@ async function roll(env: Env, s: SessionRow): Promise<PersonRow[]> {
   return (await env.DB.prepare(q.sql).bind(...q.binds).all<PersonRow>()).results;
 }
 async function countRoll(env: Env, s: SessionRow): Promise<number> {
+  // 0.19.0: when the session's own file IS the newest one, everybody of it who may attend is "still there" by definition, so the second look at each row (STILL_THERE, one more read per person)
+  // is not needed and the number is the same. A newer file, or a closed session, takes the full rule as before.
+  if (s.status === "open" && (await newestSnapshot(env, s.list_id)) === s.snapshot_id) return (await env.DB.prepare("SELECT COUNT(*) AS n FROM att_people p WHERE p.list_id = ? AND p.snapshot_id = ? AND p.can_attend = 1").bind(s.list_id, s.snapshot_id).first<{ n: number }>())?.n ?? 0;
   const q = rollQuery("COUNT(*) AS n", s, false);
   return (await env.DB.prepare(q.sql).bind(...q.binds).first<{ n: number }>())?.n ?? 0;
 }
@@ -181,6 +184,13 @@ export async function openSession(ctx: StaffCtx, id: string, find = "", offset =
   const shown = matches.slice(at, at + SEARCH_PAGE)
     .map((l) => ({ voterId: l.person_key, unit: marks.get(l.person_key)?.unit_at_mark ?? l.unit, name: full ? l.name : maskName(l.name), email: full ? l.email_id : maskEmail(l.email_id), present: marks.has(l.person_key), method: marks.get(l.person_key)?.method ?? null, markedAt: marks.get(l.person_key)?.marked_at ?? null }));
   return { session: viewSession(s, ctx.list.tz_offset_min, { eligible: lines.length, present: marks.size }), people: shown, view: viewOf(ctx), page: { offset: at, size: SEARCH_PAGE, total: matches.length, hasMore: at + SEARCH_PAGE < matches.length }, window: await windowOf(ctx.env, s), windowRules: windowRules() };
+}
+
+/** 0.19.0: the count-only read the page polls. The same checks as `openSession` (`need(view)` here, the list and the team in `staffCtx`), and only the counts, the status and the self-mark window (four small values) come back: no names, e-mail IDs, flats, title or place. */
+export async function sessionCount(ctx: StaffCtx, id: string) {
+  need(ctx, "view");
+  const s = await sessionOf(ctx.env, ctx.list.id, id);
+  return { id: s.id, status: s.status, counts: await counts(ctx.env, s), window: await windowOf(ctx.env, s) };   // the window (minutes and where each came from) is what the full read says; it can change from another device, so the poll must see it
 }
 
 /** A cell that a spreadsheet could read as a formula (after white space or an invisible character too) is written as text, with a leading apostrophe. The vendored CSV writer does the same for the plain case; this is the wider rule, applied first to every cell. */

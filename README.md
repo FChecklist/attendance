@@ -2,7 +2,7 @@
 
 Townhall Records: attendance product (separate repo).
 
-## AT-2: quorum service (not released; this package is version 0.18.0)
+## AT-2: quorum service (not released; this package is version 0.19.0)
 
 A small, pure TypeScript library that works out whether a meeting or election has **quorum**. It reads an eligibility snapshot (version 1 or 2), the list of people who are present, and the quorum values you give it, and returns the answer **together with its working**, as a canonical record with a hash that can be written in a log.
 
@@ -95,7 +95,7 @@ Line A is the older attendance quorum code. This library differs from it, on pur
 - No notice checking, no majority or ballot counting, no reading of rule packs.
 - No release: the release date in `version.json` is blank.
 
-## AT-3: proxy-aware check-in (added in version 0.6.0, not released; this package is version 0.18.0)
+## AT-3: proxy-aware check-in (added in version 0.6.0, not released; this package is version 0.19.0)
 
 A second pure library in the same package. A holder checks in **once** for themself and for each valid proxy, and each person is counted with their own weight. It does not know any law and keeps no limit of its own: **who may be checked in for whom comes from the voter list's proxy register** (snapshot version 2, `proxiesFor`, for the one named meeting event). A proxy that has expired or been revoked is simply absent from the file, so it is never offered. Same warnings as above: research tool, not legal advice; you verify the snapshot signature (`verifiedByCaller`).
 
@@ -213,7 +213,7 @@ Both pages have a language box (English, हिन्दी). The choice is each
 ## Notes and versions (A11, not deployed)
 
 - `ASSUMPTIONS.md`: the decisions D1 to D10 of the plan and what this repo does about each, with what is not done. `docs/SNAPSHOT-USE.md`: how a Voter List file is verified and imported. `docs/OPEN-FINDINGS.md`: every open audit finding, everything the audits could not verify and every item not built yet, in one list.
-- **Versions.** This repo has its own numbering (the plan's 0.4.0 is below 0.15.0 and is not used): this package is version 0.18.0. Each entry of `public/version.json` names the commit it was built on, and `MIGRATION-MAP.md` section 7 maps the old Voter List commit hashes named in the carried history to commits of this repo. `test/version.test.ts` checks all of it and needs the whole git history (CI fetches it; a shallow clone fails the test, it does not skip).
+- **Versions.** This repo has its own numbering (the plan's 0.4.0 is below 0.15.0 and is not used): this package is version 0.19.0. Each entry of `public/version.json` names the commit it was built on, and `MIGRATION-MAP.md` section 7 maps the old Voter List commit hashes named in the carried history to commits of this repo. `test/version.test.ts` checks all of it and needs the whole git history (CI fetches it; a shallow clone fails the test, it does not skip).
 
 All test addresses are `@example.com` or `@sample.example`. All test parameter values are **test inputs, not law**; the worked examples (Australia-, Singapore-, Ireland-shaped) only show the *shape* of each case.
 
@@ -224,6 +224,8 @@ Licence: see `LICENSE`.
 Other products read attendance from here: the public counts view (cached 30 seconds only for a request with no cookie, otherwise `private, no-store`), a **signed counts file** at `GET /api/v/<link>/attendance/<session>/counts.json` (schema `docs/schema/counts-file-v1.schema.json`, signed with this product's own key, no key inside), the key at `GET /api/public-key`, and `POST /api/service/present` ("is this person present", yes or no) for Elections, which exists only when `SERVICE_KEY` (at least 32 characters) is set. `docs/OUTBOUND.md` says how a reader verifies the file, what each product reads and what V2 must change. Small counts are not hidden (said there). Not run on real Cloudflare.
 
 ## The team screen and the self-mark window (AT-4, version 0.18.0)
+
+**The live count (0.19.0).** The page refreshes the count every 20 seconds only while the tab is in view (a hidden tab sends nothing and keeps no timer; seen again, it refreshes once at once). Each refresh reads `GET /api/lists/:id/attendance/sessions/:id/count` (counts and status only, no personal data, the same checks as the session page); the full session is read only when the counts or the status changed.
 
 The team page (`/attendance/`) goes in five steps: the list, the sessions, show the list and mark attendance, see the count live, close the attendance and download the sheet. Each step starts with a status line, and one spoken status line (a polite live region) says what just happened. A press on "Mark present" or on "Close the session" only asks; the question is a panel on the page with "No, go back" (focus lands there) and "Yes, ..."; nothing is sent before "Yes". The list is paged (50 a page) and can be searched: the Organizer by flat, name or e-mail ID, a co-organizer by flat only. The count of marks ("3 of 10 present.") is read again every 20 seconds while an open session is on the screen; it is a count of marks only and says nothing about whether any meeting rule is met.
 

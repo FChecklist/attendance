@@ -1,10 +1,16 @@
 {
   "product": "attendance",
-  "version": "0.18.0",
-  "commit": "f335b403",
+  "version": "0.19.0",
+  "commit": "a26ff545",
   "releasedAt": null,
   "releasedAtIST": "not deployed yet",
   "changes": [
+    {
+      "version": "0.19.0",
+      "releasedAt": null,
+      "commit": "a26ff545",
+      "notes": "The live count on the team screen is lighter: it rests while the browser tab is hidden (nothing is asked and no timer runs), refreshes once at once when the tab is seen again, and each refresh now reads only the counts and the status of the session. The full list is read only when the counts or the status changed, so a long list no longer costs a full read every 20 seconds. The new read carries no names, e-mail IDs, flats, title or place and has the same sign-in, role and list checks as the session page. The numbers are the same as before. A self-mark window saved on another device shows on the open page at the next refresh, and words typed in the box meanwhile are kept. The line under the count says it refreshes while the page is open and in view. Nothing is mailed. Not deployed yet."
+    },
     {
       "version": "0.18.0",
       "releasedAt": null,
