@@ -186,11 +186,11 @@ export async function openSession(ctx: StaffCtx, id: string, find = "", offset =
   return { session: viewSession(s, ctx.list.tz_offset_min, { eligible: lines.length, present: marks.size }), people: shown, view: viewOf(ctx), page: { offset: at, size: SEARCH_PAGE, total: matches.length, hasMore: at + SEARCH_PAGE < matches.length }, window: await windowOf(ctx.env, s), windowRules: windowRules() };
 }
 
-/** 0.19.0: the count-only read the page polls. The same checks as `openSession` (`need(view)` here, the list and the team in `staffCtx`), and only the counts and the status come back: no names, e-mail IDs, flats, title or place. */
+/** 0.19.0: the count-only read the page polls. The same checks as `openSession` (`need(view)` here, the list and the team in `staffCtx`), and only the counts, the status and the self-mark window (four small values) come back: no names, e-mail IDs, flats, title or place. */
 export async function sessionCount(ctx: StaffCtx, id: string) {
   need(ctx, "view");
   const s = await sessionOf(ctx.env, ctx.list.id, id);
-  return { id: s.id, status: s.status, counts: await counts(ctx.env, s) };
+  return { id: s.id, status: s.status, counts: await counts(ctx.env, s), window: await windowOf(ctx.env, s) };   // the window (minutes and where each came from) is what the full read says; it can change from another device, so the poll must see it
 }
 
 /** A cell that a spreadsheet could read as a formula (after white space or an invisible character too) is written as text, with a leading apostrophe. The vendored CSV writer does the same for the plain case; this is the wider rule, applied first to every cell. */

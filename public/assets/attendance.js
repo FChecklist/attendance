@@ -241,7 +241,7 @@
     const b = rules.bounds;
     e.setAttribute("placeholder", b.earlyMin[0] + "-" + b.earlyMin[1]); l.setAttribute("placeholder", b.lateMin[0] + "-" + b.lateMin[1]);   // the allowed numbers, from the server
     const help = forList ? "Whole minutes only. Left empty, the built-in values are used." : "Whole minutes only. Left empty, the setting of the list is used, and if it has none, the built-in values.";
-    return { node: el("div", {}, el("label", { for: idp + "e" }, "Minutes before the start"), e, el("label", { for: idp + "l" }, "Minutes after the start"), l, el("p", { class: "tiny muted" }, help)), body: () => ({ selfMarkEarlyMin: e.value, selfMarkLateMin: l.value }) };
+    return { node: el("div", {}, el("label", { for: idp + "e" }, "Minutes before the start"), e, el("label", { for: idp + "l" }, "Minutes after the start"), l, el("p", { class: "tiny muted" }, help)), e, l, body: () => ({ selfMarkEarlyMin: e.value, selfMarkLateMin: l.value }) };
   }
   /** What a window is now, as two labelled numbers (no sentence with a number inside, so every word of it has its own Hindi line). */
   const windowLines = (w) => el("ul", { class: "small" }, el("li", {}, "Minutes before the start", ": ", String(w.earlyMin)), el("li", {}, "Minutes after the start", ": ", String(w.lateMin)));
@@ -361,12 +361,26 @@
     out.push(el("p", { class: "tiny muted" }, "Mark only a person who is present in the room or on paper."), el("p", { class: "tiny muted" }, "Pressing Mark present records the entry in the signed log."));
     return out;
   }
+  const windowShown = (w) => [windowLines(w), el("p", { class: "tiny muted" }, FROM_WORDS[w.earlyFrom === "session" || w.lateFrom === "session" ? "session" : w.earlyFrom === "list" || w.lateFrom === "list" ? "list" : "default"])];
+  const sameWindow = (a, b) => !!a && !!b && a.earlyMin === b.earlyMin && a.lateMin === b.lateMin && a.earlyFrom === b.earlyFrom && a.lateFrom === b.lateFrom;
+  /** The window of this session changed somewhere else (another device saved it, or the window of the list moved). The numbers shown change in place, with no redraw. A box that still holds what the page put in
+   *  takes the new value; a box the person has typed in keeps what was typed (it is theirs until they save it or clear it). The list's own window is read again the next time that step is shown. */
+  function applyWindow(w) {
+    S.detail.window = w; S.listWin = null;
+    const b = S.winBox; if (!b || b.id !== S.detail.session.id) return;
+    b.show.replaceChildren(...windowShown(w));
+    if (!b.e) return;
+    const own = (v, from) => (from === "session" ? String(v) : "");
+    const next = [own(w.earlyMin, w.earlyFrom), own(w.lateMin, w.lateFrom)];
+    [b.e, b.l].forEach((inp, i) => { if (inp.value === b.synced[i]) inp.value = next[i]; b.synced[i] = next[i]; });
+  }
   /** The window of one online session: what it is now, and (the Organizer, while the session is open) the two boxes to change it. The answer of the server is what is shown afterwards. */
   function sessionWindowBox(sid, s, d) {
-    const w = d.window; const out = [el("h3", {}, "Self-mark window for this session"), windowLines(w), el("p", { class: "tiny muted" }, FROM_WORDS[w.earlyFrom === "session" || w.lateFrom === "session" ? "session" : w.earlyFrom === "list" || w.lateFrom === "list" ? "list" : "default"])];
+    const w = d.window; const show = el("div", {}, windowShown(w)); const out = [el("h3", {}, "Self-mark window for this session"), show];
+    S.winBox = { id: s.id, show, e: null, l: null, synced: [] };
     if (!isOrg() || s.status !== "open") return el("div", {}, out);
     const err = window.VL.err(); const own = (v, from) => (from === "session" ? v : null);
-    const fields = windowFields("sw", d.windowRules, own(w.earlyMin, w.earlyFrom), own(w.lateMin, w.lateFrom), false); const btn = el("button", { class: "btn", type: "submit" }, "Save for this session");
+    const fields = windowFields("sw", d.windowRules, own(w.earlyMin, w.earlyFrom), own(w.lateMin, w.lateFrom), false); S.winBox = { id: s.id, show, e: fields.e, l: fields.l, synced: [fields.e.value, fields.l.value] }; const btn = el("button", { class: "btn", type: "submit" }, "Save for this session");
     const ep = S.ep;
     out.push(el("form", { on: { submit: async (e) => {
       e.preventDefault(); const key = "swin:" + sid + s.id; if (S.busy.has(key) || ep !== S.ep || sid !== S.sid) return; S.busy.add(key); err.clear();
@@ -413,6 +427,7 @@
       // the small read first: counts and status only. The rows are read in full only when the numbers or the status moved (or the screen is already known to be out of date).
       const c = await api("GET", base() + "/" + id + "/count");
       if (ep !== S.ep || sid !== S.sid || tok !== S.dt || !S.detail || S.detail.session.id !== id) return;
+      if (c.window && !sameWindow(c.window, S.detail.window)) applyWindow(c.window);   // a window saved on another device (or the list's): shown in place, typed words kept
       const was = S.detail.session;
       if (!S.stale && c.status === was.status && c.counts.present === was.counts.present && c.counts.eligible === was.counts.eligible) return;   // nothing moved: the rows on the screen are right
       const find = S.find, offset = S.offset;

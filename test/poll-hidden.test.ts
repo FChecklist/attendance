@@ -3,7 +3,7 @@
 // whose tab can be hidden and shown again. All people are made up (sample.example).
 import { describe, expect, test } from "bun:test";
 import { enrolVoter, keyOf, makeHarness, newList, removeVoter, waiting, type Harness } from "./harness";
-import { openPage, type Page } from "./page-dom";
+import { openPage, timerHook, type Page } from "./page-dom";
 import { bodyV3, signDoc } from "./signin-helpers";
 
 const ORG = "organizer@sample.example";
@@ -30,10 +30,17 @@ describe("the count-only route", () => {
   test("it answers the counts and the status of one session and nothing personal, privately (no-store), like the detail route", async () => {
     const s = await society(); const id = await mk(s); await teamMark(s, id, s.asha);
     const r = await cnt(s, id); expect(r.status).toBe(200);
-    expect(r.json).toEqual({ id, status: "open", counts: { eligible: 2, present: 1 } });
+    expect(r.json).toEqual({ id, status: "open", counts: { eligible: 2, present: 1 }, window: { earlyMin: 15, lateMin: 720, earlyFrom: "default", lateFrom: "default" } });
     for (const w of ["Asha", "Bharat", "sample.example", "A-1", "B-2", "Annual meeting", "Club house", "name", "email", "title", "place", "unit", s.asha]) expect(r.text, w).not.toContain(w);
     expect(r.headers.get("cache-control")).toBe("no-store");
     expect(r.headers.get("cache-control")).toBe((await detail(s, id)).headers.get("cache-control"));
+  });
+  test("the window it answers is the detail route's, as the session's own value and as the list's value, and as the built-in one", async () => {
+    const s = await society(); const id = await mk(s);
+    const same = async () => { const c = (await cnt(s, id)).json, d = (await detail(s, id)).json; expect(c.window).toEqual(d.window); return c.window; };
+    await same();
+    await s.h.call("POST", `/api/lists/${s.sid}/attendance/window`, { selfMarkEarlyMin: "11", selfMarkLateMin: "30" }, s.jar); expect((await same()).earlyFrom).toBe("list");
+    await s.h.call("POST", `/api/lists/${s.sid}/attendance/sessions/${id}/window`, { selfMarkEarlyMin: "7", selfMarkLateMin: "" }, s.jar); const w = await same(); expect(w).toMatchObject({ earlyMin: 7, earlyFrom: "session", lateMin: 30, lateFrom: "list" });
   });
   test("not signed in, a person of another list, a session of another list, and an unknown session are each refused, as the detail route refuses them", async () => {
     const s = await society(); const id = await mk(s); const o2 = await newList(s.h, { email: "second@sample.example" }); const idT = (await s.h.call("POST", `/api/lists/${o2.sid}/attendance/sessions`, { title: "Other", startsAt: "2026-12-05T18:00", place: "x", mode: "online" }, o2.jar)).json.session.id as string;
@@ -102,12 +109,14 @@ async function screen(mode = "in_person") {
   await pg.click(pg.find((x) => x.tag === "button" && x.textContent.trim() === "Sample Heights Residents (made up)")[0]!);
   return { h, pg, sid, id };
 }
-/** Replace setTimeout/clearTimeout for the 20-second timer only: `live()` counts the timers that are set and neither fired nor cleared. */
+/** Take over the 20-second timer of the pages THIS test opens (see `timerHook` in page-dom.ts): `live()` counts the timers that are set and neither fired nor cleared. A page that is not this test's (left open by another test or file) keeps its real timer and is never counted. */
 async function withTimers<T>(fn: (t: { live: () => number; fire: () => Promise<void>; last: () => () => unknown }) => Promise<T>): Promise<T> {
-  const rs = globalThis.setTimeout, rc = globalThis.clearTimeout; let n = 100; const m = new Map<number, () => unknown>(); let lastFn: () => unknown = () => {};
-  (globalThis as any).setTimeout = (f: () => unknown, ms?: number, ...a: unknown[]) => { if (ms !== 20000) return (rs as any)(f, ms, ...a); const i = ++n; m.set(i, f); lastFn = f; return i; };
-  (globalThis as any).clearTimeout = (i: any) => { if (typeof i === "number" && m.has(i)) m.delete(i); else (rc as any)(i); };
-  try { return await fn({ last: () => lastFn, live: () => m.size, fire: async () => { const e = [...m.entries()].pop(); if (e) { m.delete(e[0]); await e[1](); } } }); } finally { for (const p of pages.splice(0)) { p.setVisible(false); await p.settle(); } globalThis.setTimeout = rs; globalThis.clearTimeout = rc; }
+  let n = 100; const m = new Map<number, () => unknown>(); let lastFn: () => unknown = () => {};
+  timerHook.on = {
+    set: (pg, f) => { if (!pages.includes(pg)) return undefined; const i = ++n; m.set(i, f); lastFn = f; return i; },   // only the pages of this test
+    clear: (pg, i) => (pages.includes(pg) ? m.delete(i as number) : false),
+  };
+  try { return await fn({ last: () => lastFn, live: () => m.size, fire: async () => { const e = [...m.entries()].pop(); if (e) { m.delete(e[0]); await e[1](); } } }); } finally { for (const p of pages.splice(0)) { p.setVisible(false); await p.settle(); } timerHook.on = null; }
 }
 const sessionReads = (pg: Page) => pg.requests.filter((r) => r.method === "GET" && /\/attendance\/sessions\/att_[0-9a-z]+(\/count|\?)/.test(r.path));
 const counts = (pg: Page) => sessionReads(pg).filter((r) => r.path.endsWith("/count"));
@@ -156,6 +165,19 @@ describe("the page: a hidden tab rests", () => {
   });
 });
 
+describe("the page: timers are the test's own", () => {
+  test("a page left open by another test or file (it plans and clears its own timers late) is not a timer of this test", async () => {
+    const other = await screen(); await openLive(other.pg); pages.splice(pages.indexOf(other.pg), 1);   // not this test's page: it keeps its real timer
+    try {
+      await withTimers(async (t) => {
+        const mine = await screen(); await openLive(mine.pg); expect(t.live()).toBe(1);
+        other.pg.setVisible(false); other.pg.setVisible(true); await other.pg.settle();   // the other page reads and plans its next timer now, while this test counts
+        expect(t.live()).toBe(1); await t.fire(); await mine.pg.settle(); expect(t.live()).toBe(1);
+      });
+    } finally { other.pg.setVisible(false); await other.pg.settle(); }
+  });
+});
+
 describe("the page: the small read, and the rows", () => {
   test("a poll with nothing changed is one count read and no list of people", async () => {
     await withTimers(async (t) => {
@@ -184,5 +206,42 @@ describe("the page: the small read, and the rows", () => {
   });
   test("the line on the screen says the count refreshes while the page is open and in view", async () => {
     await withTimers(async () => { const { pg } = await screen(); await openLive(pg); expect(pg.text()).toContain("The count refreshes by itself every 20 seconds while this page is open and in view."); });
+  });
+});
+
+describe("the page: a window saved on another device", () => {
+  const win = (h: Harness, sid: string, id: string | null, e: string, l: string) => h.staff(ORG).then((jar) => h.call("POST", id ? `/api/lists/${sid}/attendance/sessions/${id}/window` : `/api/lists/${sid}/attendance/window`, { selfMarkEarlyMin: e, selfMarkLateMin: l }, jar));
+  const shown = (pg: Page) => pg.find((x) => x.tag === "li").map((x) => x.textContent).filter((x) => /^Minutes (before|after) the start/.test(x));
+  const openMark = async (pg: Page) => { await openIt(pg); await step(pg, 3); };
+  test("the session's window saved on a second device shows on the first page after one poll: the numbers and the two boxes, with no full read and no redraw", async () => {
+    await withTimers(async (t) => {
+      const { h, pg, sid, id } = await screen("online"); await openMark(pg);
+      expect(shown(pg)).toEqual(["Minutes before the start: 15", "Minutes after the start: 720"]); expect(pg.byId("swe").value).toBe(""); const box = pg.byId("swe");
+      expect((await win(h, sid, id, "7", "40")).status).toBe(200);
+      const f0 = fulls(pg).length, c0 = counts(pg).length; await t.fire(); await pg.settle();
+      expect(counts(pg).length).toBe(c0 + 1); expect(fulls(pg).length).toBe(f0);
+      expect(shown(pg)).toEqual(["Minutes before the start: 7", "Minutes after the start: 40"]); expect(pg.text()).toContain("Set for this session.");
+      expect(pg.byId("swe")).toBe(box); expect(box.value).toBe("7"); expect(pg.byId("swl").value).toBe("40"); expect(t.live()).toBe(1);
+    });
+  });
+  test("the window of the whole list saved on a second device shows on the first page after one poll (the session follows the list)", async () => {
+    await withTimers(async (t) => {
+      const { h, pg, sid } = await screen("online"); await openMark(pg); expect(shown(pg)).toEqual(["Minutes before the start: 15", "Minutes after the start: 720"]);
+      expect((await win(h, sid, null, "21", "60")).status).toBe(200);
+      await t.fire(); await pg.settle();
+      expect(shown(pg)).toEqual(["Minutes before the start: 21", "Minutes after the start: 60"]); expect(pg.text()).toContain("Set for the list."); expect(pg.byId("swe").value).toBe(""); expect(pg.byId("swl").value).toBe("");
+    });
+  });
+  test("a value typed but not saved is kept; the box that was not typed in follows; the numbers shown are the server's; saving then sends exactly what is in the boxes", async () => {
+    await withTimers(async (t) => {
+      const { h, pg, sid, id } = await screen("online"); await openMark(pg);
+      const e = pg.byId("swe"), l = pg.byId("swl"); pg.type(e, "33"); const typed = e.value;
+      await win(h, sid, id, "7", "40"); await t.fire(); await pg.settle();
+      expect(pg.byId("swe")).toBe(e); expect(e.value).toBe(typed); expect(l.value).toBe("40"); expect(shown(pg)).toEqual(["Minutes before the start: 7", "Minutes after the start: 40"]);
+      await win(h, sid, id, "8", "50"); await t.fire(); await pg.settle();   // a second change: the typed box is still the person's, the other still follows
+      expect(e.value).toBe("33"); expect(l.value).toBe("50"); expect(shown(pg)).toEqual(["Minutes before the start: 8", "Minutes after the start: 50"]);
+      await pg.submit(pg.find((x) => x.tag === "form" && x.kids.some((k: any) => k === e || (k.kids && k.kids.includes(e))))[0]!); await pg.settle();
+      expect(shown(pg)).toEqual(["Minutes before the start: 33", "Minutes after the start: 50"]);
+    });
   });
 });
