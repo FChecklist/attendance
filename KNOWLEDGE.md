@@ -1,6 +1,6 @@
 # KNOWLEDGE: attendance (Townhall Records)
 
-Version at the time of writing: 0.20.0 (see version.json and public/version.json; release date 2026-12-03).
+Version at the time of writing: 0.20.1 (0.20.1: /attend/* rewrite fixed for Pages, commit `8024c0c`, released 2026-12-04); (see version.json and public/version.json; release date 2026-12-03).
 
 ## What it is
 A pure TypeScript library (quorum and check-in), plus, since A4 to A9, its own database schema, a router and two pages (sections below). Nothing here is deployed.
