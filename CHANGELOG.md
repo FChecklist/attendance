@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.20.0 Deployable on Cloudflare Pages at attendance.townhall-records.com (released 2026-12-03)
+
+- **`wrangler.toml`:** Pages project `attendance`, output `./dist`, D1 binding `DB` (database `attendance`, preview `attendance-preview`; ids are the marked placeholders `REPLACE_AT_DEPLOY`), every setting and secret the code reads listed by name only, `TEST_MODE` listed as never set.
+- **`docs/DEPLOY.md`:** the ordered release steps (create D1, ids, migrations, secrets, build, deploy, custom domain and CNAME, live checks).
+- **Tests:** `test/deploy-config.test.ts` (names in `wrangler.toml` against the code, no TEST_MODE, the built output and Functions entry, no link to hoa. or to a non-console sign-in). `test/version.test.ts` now lets the newest entry carry its release date.
+- **Links and payment:** no page links to another product and none has payment wording, so nothing changed there; the agreed addresses are fixed in the tests.
+- No behaviour changed.
+
 ## 0.19.0 The live count rests in a hidden tab and reads counts only (not released; release date blank)
 
 **Nothing is deployed, mailed or pushed.** This closes the open item "pause the 20-second refresh when the tab is hidden and use a count-only poll".
