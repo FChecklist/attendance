@@ -22,7 +22,7 @@ Run everything from the repo root, on the release commit, with `bun` and `wrangl
     - `curl -si https://attendance.townhall-records.com/` answers `302` to `/attendance/`.
     - `curl -s -o /dev/null -w "%{http_code}" https://attendance.townhall-records.com/attendance/` is `200`; the same for `/attend/anything`.
     - `curl -s https://attendance.townhall-records.com/api/health` is `{"ok":true,"service":"attendance"}`.
-    - `curl -s https://attendance.townhall-records.com/version.json` shows version `0.20.0`.
+    - `curl -s https://attendance.townhall-records.com/version.json` shows version `0.20.1`.
     - Signed-out API call: `curl -s -o /dev/null -w "%{http_code}" https://attendance.townhall-records.com/api/me` is `401`.
     - Sign in once with a real Organizer address from `ORGANIZERS`: the code arrives by e-mail (it is not shown on the page, which proves test mode is off).
 11. **Roll back** if a check fails: Workers & Pages > attendance > Deployments > the earlier deployment > Rollback. The database keeps its data.

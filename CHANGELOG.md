@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.20.1 Attendance links open their own page on Cloudflare Pages (released 2026-12-04)
+
+- **`public/_redirects`:** `/attend/*` now rewrites to `/attend/` (was `/attend/index.html`, which Pages does not serve: `/attend/<id>` gave 404 on the first deploy of 0.20.0, 4 Dec 2026). Proven on a preview deploy before this change.
+- **Tests:** `test/attendance-pages.test.ts` expects the new rule; `test/pages-rewrites.test.ts` fails on any rewrite to an `index.html` file.
+
 ## 0.20.0 Deployable on Cloudflare Pages at attendance.townhall-records.com (released 2026-12-03)
 
 - **`wrangler.toml`:** Pages project `attendance`, output `./dist`, D1 binding `DB` (database `attendance`, preview `attendance-preview`; ids are the marked placeholders `REPLACE_AT_DEPLOY`), every setting and secret the code reads listed by name only, `TEST_MODE` listed as never set.
