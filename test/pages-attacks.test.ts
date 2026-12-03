@@ -227,17 +227,17 @@ describe("6. the version and the release notes", () => {
   const pkg = JSON.parse(read("package.json")) as { version: string };
   const pub = JSON.parse(read("public/version.json")) as { product: string; version: string; releasedAt: string | null; releasedAtIST: string; changes: Array<{ version: string; releasedAt: string | null; notes: string }> };
   const root = JSON.parse(read("version.json")) as { version: string; releaseDate: string };
-  test("package.json, version.json, public/version.json (served at /version.json) and the newest CHANGELOG entry name one version, and the release date is blank everywhere", () => {
+  test("package.json, version.json, public/version.json (served at /version.json) and the newest CHANGELOG entry name one version, and the release date is blank everywhere except 0.20.0, the first dated release (2026-12-03)", () => {
     expect(pub.version).toBe(pkg.version); expect(root.version).toBe(pkg.version); expect(pub.changes[0]!.version).toBe(pkg.version); expect(pub.product).toBe("attendance");
     expect(read("CHANGELOG.md").split("\n").find((l) => l.startsWith("## "))).toContain(pkg.version);
-    expect(pub.releasedAt).toBeNull(); expect(root.releaseDate).toBe(""); for (const c of pub.changes) expect(c.releasedAt, c.version).toBeNull();
-    expect(pub.releasedAtIST).toBe("not deployed yet");
+    expect(pub.releasedAt).toBe("2026-12-03"); expect(root.releaseDate).toBe("2026-12-03"); for (const c of pub.changes.slice(1)) expect(c.releasedAt, c.version).toBeNull(); expect(pub.changes[0]!.releasedAt).toBe("2026-12-03");
+    expect(pub.releasedAtIST).toBe("3 Dec 2026");
   });
   test("the release notes say what the pages do (the 0.14.0 entry, where the pages came in) and that nothing is deployed (the newest entry too); they hold no address, name or key", () => {
     // A10: the newest entry is 0.15.0 (Hindi), so the sentence about the pages is read from the 0.14.0 entry
     const n = pub.changes.find((c) => c.version === "0.14.0")!.notes;
     expect(n).toContain("Not deployed yet."); expect(n).toContain("not verified by a Voter List"); expect(n).toMatch(/No link to terms/);
-    expect(pub.changes[0]!.notes).toContain("Not deployed yet.");
+    expect(pub.changes[1]!.notes).toContain("Not deployed yet.");   // 0.20.0 (the newest) carries its release date instead
     expect(JSON.stringify(pub)).not.toMatch(/@|BEGIN|SIGNING_KEY|PEPPER|C:\\|\/Users\//);
   });
   test("the file is served as it is from public/, so the release notes are where the source shows them (/version.json), and the dev server and the build copy it", () => {

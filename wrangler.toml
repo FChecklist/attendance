@@ -1,0 +1,44 @@
+# Cloudflare Pages project "attendance" -> https://attendance.townhall-records.com
+# Deploy steps: docs/DEPLOY.md. Deploy is manual (wrangler pages deploy dist --project-name attendance --branch main).
+# Pages Functions are read from ./functions (functions/api/[[path]].ts); static files from the build output below.
+# NO VALUES live in this file. Settings and secrets are set in Cloudflare (wrangler pages secret put / the dashboard), and
+# a [vars] table is deliberately absent: for Pages, [vars] here would replace the dashboard's settings at every deploy.
+# test/deploy-config.test.ts reads the "SECRET:", "SETTING:" and "NEVER SET:" lines below and fails if the code reads a name that is not listed.
+
+name = "attendance"
+pages_build_output_dir = "./dist"       # what `bun run build:pages` writes (scripts/build-pages.ts)
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"                           # env.DB in the code
+database_name = "attendance"
+database_id = "REPLACE_AT_DEPLOY"        # <-- REPLACE with the id printed by `wrangler d1 create attendance`; a deploy with this text left in must not go ahead
+preview_database_id = "REPLACE_AT_DEPLOY_PREVIEW"   # <-- REPLACE with the id of the database "attendance-preview" (`wrangler d1 create attendance-preview`)
+migrations_dir = "migrations"
+
+# ---- Secrets (set with: wrangler pages secret put NAME --project-name attendance) ----
+# SECRET: SIGNING_KEY            Ed25519 private key (PKCS8, base64url) that signs Attendance's own audit chain and counts file. Generated, never the Voter List key.
+# SECRET: PEPPER                 32 random bytes hex; mixed into private codes, one-time codes and session hashes.
+# SECRET: SERVICE_KEY            optional; at least 32 characters, random; lets Elections ask "is this person present". Unset = that route is 404.
+# SECRET: RESEND_API_KEY         optional older mail route (Resend); used only when the Cloudflare mail secrets are not both set.
+# SECRET: CF_EMAIL_TOKEN         Cloudflare Email Service API token allowed to send mail.
+# SECRET: TURNSTILE_SECRET       Cloudflare Turnstile secret (with TURNSTILE_SITE_KEY).
+# ---- Settings (plain, not secret; set in the dashboard under Settings > Variables and Secrets) ----
+# SETTING: SNAPSHOT_PUBLIC_KEY   the Voter List public key (base64url, from its GET /api/public-key), pinned. Unset = every Voter List file is refused.
+# SETTING: CF_ACCOUNT_ID         Cloudflare account id (32 hex characters) for the Email Service.
+# SETTING: MAIL_FROM             the sender address of the mail; no default in the code, nothing is sent without it.
+# SETTING: TURNSTILE_SITE_KEY    Turnstile site key (public).
+# SETTING: ORGANIZERS            comma separated e-mail IDs allowed to start lists as new Organizers (needed unless OPEN_SIGNUP is 1).
+# SETTING: OPEN_SIGNUP           "1" lets anyone become an Organizer; leave unset in production unless Turnstile is in place.
+# SETTING: PERMANENT_HOST_EMAIL  the standing host seat e-mail ID (decision D8); none by default.
+# SETTING: RETENTION_DAYS        optional, at least 30; only then may an Organizer erase a list's personal data.
+# SETTING: MAIL_DAILY_CAP        optional, mails a day (default 80).
+# SETTING: MAIL_STAFF_RESERVE    optional, mails a day kept for staff (default 20).
+# SETTING: MAIL_PLACE_STAFF_DAY  optional, per place (default 8).
+# SETTING: MAIL_PLACE_MEMBER_DAY optional, per place for members (default half the members' pool).
+# SETTING: MAIL_LIST_DAY         optional, per list a day (default the whole members' pool).
+# SETTING: MAIL_LIST_CAP         optional, newcomer codes a list may use a day (default 25).
+# SETTING: OTP_IP_HOUR           optional, code requests an hour from one place (default 150).
+# SETTING: VERIFY_IP_HOUR        optional, code checks an hour from one place (default 400).
+# ---- Never set in production ----
+# NEVER SET: TEST_MODE           "1" is for a developer machine only (cookies lose Secure, codes are queued not sent, anyone may start as Organizer).

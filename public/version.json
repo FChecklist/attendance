@@ -1,10 +1,16 @@
 {
   "product": "attendance",
-  "version": "0.19.0",
-  "commit": "a26ff545",
-  "releasedAt": null,
-  "releasedAtIST": "not deployed yet",
+  "version": "0.20.0",
+  "commit": "7771a9a6",
+  "releasedAt": "2026-12-03",
+  "releasedAtIST": "3 Dec 2026",
   "changes": [
+    {
+      "version": "0.20.0",
+      "releasedAt": "2026-12-03",
+      "commit": "7771a9a6",
+      "notes": "0.20.0 makes Attendance deployable on Cloudflare Pages at attendance.townhall-records.com: a wrangler.toml (Pages output folder, the D1 database binding DB with a marked placeholder id, every setting and secret listed by name only), docs/DEPLOY.md (the exact ordered release steps and the live checks), and tests that keep the file, the built output and the links honest. TEST_MODE is never set in production. The only other products a page may link to are the Townhall console and the website, at their agreed addresses (none is linked today). No behaviour changed."
+    },
     {
       "version": "0.19.0",
       "releasedAt": null,
