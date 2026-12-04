@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.20.2 - 2026-12-04 (released 2026-12-04)
+
+- **Pages:** every page carries the Devanagari number U+0967 U+0969 U+096F once, in a small quiet line at the end of the footer (a `.mark139` rule in `public/assets/app.css`). No link, no tooltip, no other text.
+- **E-mail:** every e-mail ends with a blank line and the same mark, once. It is added in `sendMail` in `src/mail.ts`, the one function every e-mail leaves through, and never twice.
+- **Tests:** `test/mark139.test.ts` checks both and that no e-mail leaves another way.
+- Nothing else changed.
+
 ## 0.20.1 Attendance links open their own page on Cloudflare Pages (released 2026-12-04)
 
 - **`public/_redirects`:** `/attend/*` now rewrites to `/attend/` (was `/attend/index.html`, which Pages does not serve: `/attend/<id>` gave 404 on the first deploy of 0.20.0, 4 Dec 2026). Proven on a preview deploy before this change.

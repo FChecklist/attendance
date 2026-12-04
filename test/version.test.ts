@@ -89,12 +89,13 @@ describe("2. the version, the commit fields and the notes agree", () => {
     for (const c of pub.changes) expect(heads, c.version).toContain(c.version);
     // 0.20.0 is the first entry with a release date (owner order, 2026-12-03); every older entry stays blank and "Not deployed yet."
     expect(pub.releasedAt).toBe("2026-12-04"); expect(root.releaseDate).toBe("2026-12-04"); expect(pub.releasedAtIST).toBe("4 Dec 2026");
-    expect(pub.changes[0]!.releasedAt).toBe("2026-12-04"); expect(pub.changes[0]!.version).toBe("0.20.1");
-    expect(pub.changes[1]!.releasedAt).toBe("2026-12-03"); expect(pub.changes[1]!.version).toBe("0.20.0");
-    for (const c of pub.changes.slice(2)) { expect(c.releasedAt, c.version).toBeNull(); expect(c.notes, c.version).toContain("Not deployed yet."); }
-    expect(pub.changes[1]!.notes).toStartWith("0.20.0 makes Attendance deployable on Cloudflare Pages at attendance.townhall-records.com");
+    expect(pub.changes[0]!.releasedAt).toBe("2026-12-04"); expect(pub.changes[0]!.version).toBe("0.20.2");
+    expect(pub.changes[1]!.releasedAt).toBe("2026-12-04"); expect(pub.changes[1]!.version).toBe("0.20.1");
+    expect(pub.changes[2]!.releasedAt).toBe("2026-12-03"); expect(pub.changes[2]!.version).toBe("0.20.0");
+    for (const c of pub.changes.slice(3)) { expect(c.releasedAt, c.version).toBeNull(); expect(c.notes, c.version).toContain("Not deployed yet."); }
+    expect(pub.changes[2]!.notes).toStartWith("0.20.0 makes Attendance deployable on Cloudflare Pages at attendance.townhall-records.com");
     const top = read("CHANGELOG.md").split(String.fromCharCode(10)).find((l) => l.startsWith("## "))!; expect(top).toContain("released 2026-12-04");
-    expect(read("CHANGELOG.md").split(String.fromCharCode(10)).filter((l) => l.startsWith("## "))[2]).toContain("release date blank");   // 0.19.0, the last entry before the first dated one
+    expect(read("CHANGELOG.md").split(String.fromCharCode(10)).filter((l) => l.startsWith("## "))[3]).toContain("release date blank");   // 0.19.0, the last entry before the first dated one
   });
 
   test("KNOWLEDGE.md states the rule the commit field follows", () => {

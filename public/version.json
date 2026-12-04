@@ -1,10 +1,16 @@
 {
   "product": "attendance",
-  "version": "0.20.1",
-  "commit": "8024c0c",
+  "version": "0.20.2",
+  "commit": "d469417f",
   "releasedAt": "2026-12-04",
   "releasedAtIST": "4 Dec 2026",
   "changes": [
+    {
+      "version": "0.20.2",
+      "releasedAt": "2026-12-04",
+      "commit": "d469417f",
+      "notes": "0.20.2 puts the Devanagari number U+0967 U+0969 U+096F on every page and at the end of every e-mail, once each: a small quiet line in the footer of each page, and a blank line then the mark at the end of every e-mail, added in the one function every e-mail leaves through. No other change."
+    },
     {
       "version": "0.20.1",
       "releasedAt": "2026-12-04",
