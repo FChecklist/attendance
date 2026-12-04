@@ -76,6 +76,10 @@ async function deliver(env: Env, to: string, subject: string, text: string): Pro
   return r.ok;
 }
 
+/** 0.20.2: the Devanagari number U+0967 U+0969 U+096F ends every e-mail, once. Text only (there is no HTML part). */
+export const MARK139 = "\u0967\u0969\u096f";
+export const withMark = (text: string): string => (text.trimEnd().endsWith(MARK139) ? text : text.trimEnd() + "\n\n" + MARK139);
+
 /** What is kept in the outbox for a message. A sign-in code is a password for ten minutes: it is mailed, never stored (only in test mode, where nothing is mailed and a test must read it). */
 const outboxText = (env: Env, text: string) => (testMode(env) ? text : text.replace(/\b\d{6}\b/g, "[code not stored]"));
 
@@ -89,6 +93,7 @@ export async function sendMail(env: Env, to: string, subject: string, body: stri
   const dayStart = now - (now % 86_400_000);
   const member = MEMBER_KINDS.includes(kind), limit = member ? p.members : p.staff;
   const KL = MEMBER_KINDS.map((k) => "'" + k + "'").join(",");
+  body = withMark(body);
   const subj = outboxText(env, subject), text = outboxText(env, body);
   let status: "queued" | "sent" | "failed" | "capped" = "queued";
   if (testMode(env)) {

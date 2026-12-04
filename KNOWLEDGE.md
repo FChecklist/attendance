@@ -1,6 +1,6 @@
 # KNOWLEDGE: attendance (Townhall Records)
 
-Version at the time of writing: 0.20.1 (0.20.1: /attend/* rewrite fixed for Pages, commit `8024c0c`, released 2026-12-04); (see version.json and public/version.json; release date 2026-12-03).
+Version at the time of writing: 0.20.2 (0.20.2: the Devanagari mark on every page and e-mail, commit `d469417f`, released 2026-12-04); (earlier: 0.20.1: /attend/* rewrite fixed for Pages, commit `8024c0c`, released 2026-12-04); (see version.json and public/version.json; release date 2026-12-03).
 
 ## What it is
 A pure TypeScript library (quorum and check-in), plus, since A4 to A9, its own database schema, a router and two pages (sections below). Nothing here is deployed.
@@ -48,6 +48,7 @@ README.md has the full rules and CHANGELOG.md the history.
 - `wrangler.toml` is the Pages config: project `attendance`, output `./dist`, D1 binding `DB` (database `attendance`, preview `attendance-preview`; the ids are the marked placeholders until the release manager fills them). It lists every setting and secret NAME the code reads (`# SECRET:`, `# SETTING:`, `# NEVER SET:` lines) and no value, and no `[vars]` table (on Pages that would overwrite the dashboard). `TEST_MODE` is never set in production. A new `env.X` in `src/` or `functions/` fails `test/deploy-config.test.ts` until it is listed.
 - `docs/DEPLOY.md` has the ordered steps and live checks. Functions come from `functions/` (uploaded with `dist` by `wrangler pages deploy dist` from the repo root). Site: https://attendance.townhall-records.com.
 - Links to other products: the Townhall console is https://console.townhall-records.com/ and the website is https://home.townhall-records.com/ (never hoa.). No page links to either today. No payment wording exists in the pages; if some is added it reads: "All payments will be made in Moneypenny Credits, paid to IT Services by Rajat Agarwal through its Razorpay account." with no price invented.
+- Commit of 0.20.2: `d469417f` (the parent of the bump). Every page and every e-mail carries the mark U+0967 U+0969 U+096F once (`test/mark139.test.ts`).
 - Commit of 0.20.0: `7771a9a6` (the parent of the bump). The release date 2026-12-03 is the owner-ordered date; the first deploy is still the release manager's step.
 
 ## The live count (0.19.0)

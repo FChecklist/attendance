@@ -138,7 +138,7 @@ describe("attendance pages: Hindi", () => {
     expect(SCRIPTS.some((f) => /VL\.toggle|window\.VL\.toggle/.test(read(f)))).toBe(false);
     // the text of the two HTML pages that a script can translate (not the brand name, not the <title>, and not what is inside <noscript>: it shows only when scripts are off, and then no language file runs)
     for (const p of PAGES) {
-      const t = textOf(read(p).replace(/<noscript>[\s\S]*?<\/noscript>|<title>[\s\S]*?<\/title>|<a class="brand"[\s\S]*?<\/a>/g, " ")).split(/\s{2,}/).map((x) => x.replace(/&hellip;/g, "…").replace(/\s+/g, " ").trim()).filter((x) => /[A-Za-z]{3}/.test(x));
+      const t = textOf(read(p).replace(/<noscript>[\s\S]*?<\/noscript>|<span class="mark139"[^>]*>[^<]*<\/span>|<title>[\s\S]*?<\/title>|<a class="brand"[\s\S]*?<\/a>/g, " ")).split(/\s{2,}/).map((x) => x.replace(/&hellip;/g, "…").replace(/\s+/g, " ").trim()).filter((x) => /[A-Za-z]{3}/.test(x));
       expect(t.length, p).toBeGreaterThan(2);
       for (const x of t) expect(hasHindi(x), p + ": " + x).toBe(true);
     }
