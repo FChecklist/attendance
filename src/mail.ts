@@ -62,19 +62,31 @@ function fromObject(env: Env): string | { address: string; name: string } {
   return m ? { address: m[2]!, name: m[1]! } : h;
 }
 
+/**
+ * Owner rule of 2 Dec 2026: every e-mail shows the Devanagari mark at its very top, in the text part and in the HTML part
+ * (top centre, 6px bold). The message is escaped for HTML, so nothing a person typed is ever read as markup.
+ */
+export function markedMail(body: string): { text: string; html: string } {
+  const safe = body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return {
+    text: `\u0967\u0969\u096f\n\n${body}`,
+    html: `<!doctype html><html><body><div class="mark139 notranslate" lang="hi" translate="no" style="text-align:center;font-size:6px;font-weight:700;line-height:1">\u0967\u0969\u096f</div><div style="white-space:pre-wrap;font-family:sans-serif">${safe}</div></body></html>`,
+  };
+}
+
 /** Hands one message to the provider. True only when the provider accepted it. The only place in the repo that opens a network connection for mail. */
 async function deliver(env: Env, to: string, subject: string, body: string): Promise<boolean> {
-  // Owner rule of 2 Dec: every e-mail carries the Devanagari mark. Added only at hand-over, so the outbox keeps the plain message.
-  const text = `${body}\n\n\u0967\u0969\u096f`;
+  // The mark is added only at hand-over, so the outbox keeps the plain message.
+  const parts = markedMail(body);
   if (cfRoute(env)) {
-    const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${(env.CF_ACCOUNT_ID ?? "").trim()}/email/sending/send`, { signal: AbortSignal.timeout(10_000), method: "POST", headers: { authorization: "Bearer " + env.CF_EMAIL_TOKEN, "content-type": "application/json" }, body: JSON.stringify({ from: fromObject(env), to: [to], subject, text }) });
+    const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${(env.CF_ACCOUNT_ID ?? "").trim()}/email/sending/send`, { signal: AbortSignal.timeout(10_000), method: "POST", headers: { authorization: "Bearer " + env.CF_EMAIL_TOKEN, "content-type": "application/json" }, body: JSON.stringify({ from: fromObject(env), to: [to], subject, ...parts }) });
     if (!r.ok) return false;
     const j = await r.json().catch(() => null) as { success?: boolean; result?: { delivered?: unknown; queued?: unknown } } | null;
     if (j?.success !== true) return false;
     const res = j.result;
     return Array.isArray(res?.delivered) && Array.isArray(res?.queued) ? res.delivered.length + res.queued.length > 0 : true;
   }
-  const r = await fetch("https://api.resend.com/emails", { signal: AbortSignal.timeout(10_000), method: "POST", headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" }, body: JSON.stringify({ from: fromHeader(env), to: [to], subject, text }) });
+  const r = await fetch("https://api.resend.com/emails", { signal: AbortSignal.timeout(10_000), method: "POST", headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" }, body: JSON.stringify({ from: fromHeader(env), to: [to], subject, ...parts }) });
   return r.ok;
 }
 
