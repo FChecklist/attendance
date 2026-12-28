@@ -63,7 +63,9 @@ function fromObject(env: Env): string | { address: string; name: string } {
 }
 
 /** Hands one message to the provider. True only when the provider accepted it. The only place in the repo that opens a network connection for mail. */
-async function deliver(env: Env, to: string, subject: string, text: string): Promise<boolean> {
+async function deliver(env: Env, to: string, subject: string, body: string): Promise<boolean> {
+  // Owner rule of 2 Dec: every e-mail carries the Devanagari mark. Added only at hand-over, so the outbox keeps the plain message.
+  const text = `${body}\n\n\u0967\u0969\u096f`;
   if (cfRoute(env)) {
     const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${(env.CF_ACCOUNT_ID ?? "").trim()}/email/sending/send`, { signal: AbortSignal.timeout(10_000), method: "POST", headers: { authorization: "Bearer " + env.CF_EMAIL_TOKEN, "content-type": "application/json" }, body: JSON.stringify({ from: fromObject(env), to: [to], subject, text }) });
     if (!r.ok) return false;
